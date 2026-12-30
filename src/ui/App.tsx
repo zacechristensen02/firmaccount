@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { canAccess, today, user } from '../domain/core';
-import { DomainError, type State, type User } from '../domain/types';
-import type { Store } from '../domain/store';
+import type { AppStore } from '../data/appStore';
 import { Badge, Modal } from './components';
 import { CtxProvider, SCOPE_GROUPS, useCtx, type Ctx } from './ctx';
 import { ALL_NAV, NAV, navItem } from './nav';
@@ -29,7 +28,7 @@ const PAGES: Record<string, () => ReactNode> = {
 };
 const hashPage = () => { const h = location.hash.replace('#', ''); return navItem(h) ? h : 'dashboard'; };
 
-export function App({ store }: { store: Store }) {
+export function App({ store }: { store: AppStore }) {
   const s = useSyncExternalStore(store.subscribe, store.getState);
   const me = user(s, s.currentUserId);
   const [scopeKey, setScopeKey] = useState('all');
@@ -53,9 +52,11 @@ export function App({ store }: { store: Store }) {
     if (window.innerWidth < 900) setCollapsed(true);
     document.querySelector('.content')?.scrollTo(0, 0);
   }, []);
-  const act = useCallback(<T,>(fn: (d: State, a: User) => T, ok?: string): T | undefined => {
-    try { const r = store.transact(fn); if (ok) toast(ok); return r; }
-    catch (e) { toast(e instanceof DomainError ? e.message : `Unexpected error: ${(e as Error).message}`, 'error'); return undefined; }
+  const run = useCallback(async <T,>(name: string, input: unknown, ok?: string): Promise<T | undefined> => {
+    const r = await store.run(name, input);
+    if (!r.ok) { toast(r.message, 'error'); return undefined; }
+    if (ok) toast(ok);
+    return (r.result ?? null) as T;
   }, [store, toast]);
 
   const scope = useMemo(() => {
@@ -63,7 +64,7 @@ export function App({ store }: { store: Store }) {
     return wanted.filter((id) => s.entities.some((e) => e.id === id) && canAccess(me, id));
   }, [scopeKey, s.entities, me]);
   const scopeLabel = scopeKey === 'all' ? (me.entityIds === 'all' ? 'All entities (consolidated)' : 'All entities I can access') : SCOPE_GROUPS.find((g) => g.key === scopeKey)?.label.replace('Group: ', '') ?? s.entities.find((e) => e.id === scopeKey)?.name ?? scopeKey;
-  const ctx: Ctx = { store, s, me, scope, scopeKey, setScopeKey, scopeLabel, asOf: today(), page: route.page, params: route.params, go, act, toast };
+  const ctx: Ctx = { store, s, me, scope, scopeKey, setScopeKey, scopeLabel, asOf: today(), page: route.page, params: route.params, go, run, toast };
   const item = navItem(route.page)!;
   const render = Object.prototype.hasOwnProperty.call(PAGES, route.page) ? PAGES[route.page] : null;
 
@@ -84,7 +85,7 @@ export function App({ store }: { store: Store }) {
           ))}
         </nav>
         <div className="main">
-          <div className="demo-banner">Fictional demonstration data. All companies, people, lenders, tenants and amounts are invented. Payments and bank feeds are simulated — no money moves.</div>
+          <div className="demo-banner">{store.mode === 'local' ? 'Demo mode: fictional data saved in this browser only. ' : 'Database mode. '}All demo companies, people, lenders, tenants and amounts are invented. Payments and bank feeds are simulated — no money moves.</div>
           <header className="topbar">
             <button className="btn" onClick={() => setCollapsed((c) => !c)} aria-label="Toggle navigation">☰</button>
             <select value={scopeKey} onChange={(e) => setScopeKey(e.target.value)} aria-label="Entity scope" style={{ maxWidth: 260 }}>
@@ -96,11 +97,15 @@ export function App({ store }: { store: Store }) {
             <span className="spacer" />
             <span className="muted small">As of {ctx.asOf}</span>
             <button className="btn" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? 'Dark' : 'Light'}</button>
-            <label className="row small"><span className="muted">Signed in as (simulated)</span>
-              <select value={me.id} onChange={(e) => { store.transact((d) => { d.currentUserId = e.target.value; }); setScopeKey('all'); }} aria-label="Switch user">
-                {s.users.map((u) => <option key={u.id} value={u.id}>{u.name} — {u.title}</option>)}
-              </select>
-            </label>
+            {store.switchUser ? (
+              <label className="row small"><span className="muted">Signed in as (simulated)</span>
+                <select value={me.id} onChange={(e) => { store.switchUser!(e.target.value); setScopeKey('all'); }} aria-label="Switch user">
+                  {s.users.map((u) => <option key={u.id} value={u.id}>{u.name} — {u.title}</option>)}
+                </select>
+              </label>
+            ) : (
+              <span className="row small"><span className="muted">Signed in as</span> <strong>{me.name}</strong>{store.signOut && <button className="btn sm" onClick={() => store.signOut!().then(() => location.reload())}>Sign out</button>}</span>
+            )}
           </header>
           <main className="content">
             {render ? render() : <Planned id={route.page} />}

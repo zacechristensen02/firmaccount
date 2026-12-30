@@ -1,13 +1,13 @@
 // The complete list of state-changing operations the server accepts. Each command names one engine function;
 // there is no generic "write a row" command. Inputs are shape-checked here and rule-checked by the engine.
-import { createEntity, setApprovalTiers, updateUserAccess } from '../src/domain/admin';
-import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank } from '../src/domain/ap';
-import { createCustomer, createInvoice, receivePayment } from '../src/domain/ar';
-import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from '../src/domain/banking';
-import { nextId } from '../src/domain/core';
-import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from '../src/domain/ledger';
-import { addChangeOrder, createContract, createProject, decideChangeOrder, reviseBudget, setBudget } from '../src/domain/projects';
-import { DomainError, type State, type User } from '../src/domain/types';
+import { createEntity, setApprovalTiers, updateUserAccess } from './domain/admin';
+import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank } from './domain/ap';
+import { createCustomer, createInvoice, receivePayment } from './domain/ar';
+import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
+import { nextId } from './domain/core';
+import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
+import { addChangeOrder, createContract, createProject, decideChangeOrder, reviseBudget, setBudget } from './domain/projects';
+import { DomainError, type State, type User } from './domain/types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type In = Record<string, any>;

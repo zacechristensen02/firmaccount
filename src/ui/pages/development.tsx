@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { openBalance } from '../../domain/ap';
 import { projectRollups } from '../../domain/metrics';
 import { allocate, fmt, toCents } from '../../domain/money';
-import { addChangeOrder, budgetReport, contractSummary, createContract, createProject, decideChangeOrder, reviseBudget, setBudget, type BudgetRow } from '../../domain/projects';
+import { budgetReport, contractSummary, type BudgetRow } from '../../domain/projects';
 import type { Contract, ID } from '../../domain/types';
 import { Badge, Card, CopyCsv, Field, Modal, Money, PageHead, Status, Table } from '../components';
 import { useCtx } from '../ctx';
@@ -20,7 +20,7 @@ const ProjectPicker = ({ projects, value, onChange }: { projects: { id: ID; name
   <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Project">{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>;
 
 export function Projects() {
-  const { s, scope, act, go, asOf } = useCtx();
+  const { s, scope, run, go, asOf } = useCtx();
   const [f, setF] = useState({ name: '', entityId: scope[0], location: '', propertyType: 'Flex industrial', acres: '', sf: '', targetCompletion: '' });
   const rolls = projectRollups(s, scope, asOf);
   return (
@@ -40,14 +40,14 @@ export function Projects() {
         <Field label="Land (acres)"><input value={f.acres} onChange={(e) => setF({ ...f, acres: e.target.value })} inputMode="decimal" /></Field>
         <Field label="Building SF"><input value={f.sf} onChange={(e) => setF({ ...f, sf: e.target.value })} inputMode="numeric" /></Field>
         <Field label="Target completion"><input type="date" value={f.targetCompletion} onChange={(e) => setF({ ...f, targetCompletion: e.target.value })} /></Field>
-        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { const p = act((d, a) => createProject(d, a, { name: f.name, entityId: f.entityId, location: f.location, propertyType: f.propertyType, acres: Number(f.acres) || 0, sf: Number(f.sf.replace(/,/g, '')) || 0, managerUserId: a.id, startDate: asOf, targetCompletion: f.targetCompletion || asOf, status: 'planning' }), 'Project created — set its budget next'); if (p) go('budgets', { project: p.id }); }}>Create project</button></div>
+        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { run<{ id: string }>('project.create', { name: f.name, entityId: f.entityId, location: f.location, propertyType: f.propertyType, acres: Number(f.acres) || 0, sf: Number(f.sf.replace(/,/g, '')) || 0, startDate: asOf, targetCompletion: f.targetCompletion || asOf, status: 'planning' }, 'Project created — set its budget next').then((p) => { if (p) go('budgets', { project: p.id }); }); }}>Create project</button></div>
       </div></Card>
     </div>
   );
 }
 
 export function Budgets() {
-  const { s, act, toast, params, me, asOf } = useCtx();
+  const { s, run, toast, params, me, asOf } = useCtx();
   const { projects, pid, setPid, project } = useProject();
   const [drill, setDrill] = useState<ID | null>((params.code as ID) ?? null);
   const [b, setB] = useState({ costCodeId: s.costCodes[0].id, amount: '', mode: 'original' as 'original' | 'revision', memo: '' });
@@ -60,7 +60,7 @@ export function Budgets() {
     ['Forecast at completion', (x) => x.forecastAtCompletion, 'Actual + remaining commitments + uncommitted forecast'], ['Projected variance', (x) => x.variance, 'Revised budget − forecast; negative = over budget'],
   ];
   const save = () => { let amount = 0; try { amount = toCents(b.amount); } catch { return toast('Enter a valid amount', 'error'); }
-    if (b.mode === 'original') act((d, a) => setBudget(d, a, pid, b.costCodeId, amount), 'Budget line saved'); else act((d, a) => reviseBudget(d, a, pid, b.costCodeId, amount, asOf, b.memo || 'Budget revision'), 'Budget revision approved'); };
+    if (b.mode === 'original') run('budget.set', { projectId: pid, costCodeId: b.costCodeId, original: amount }, 'Budget line saved'); else run('budget.revise', { projectId: pid, costCodeId: b.costCodeId, amount, date: asOf, memo: b.memo || 'Budget revision' }, 'Budget revision approved'); };
   return (
     <div className="grid">
       <PageHead title="Development Budget" sub={<>{project.name} · {s.entities.find((e) => e.id === project.entityId)?.name}. Commitments, incurred cost and payments are tracked separately and never added together. Click a cost code for its contracts, invoices and postings.</>}>
@@ -146,7 +146,7 @@ export function JobCosting() {
 }
 
 export function Contracts({ only }: { only?: Contract['type'] }) {
-  const { s, scope, act, toast, params } = useCtx();
+  const { s, scope, params } = useCtx();
   const [open, setOpen] = useState<ID | null>((params.contract as ID) ?? null); const [creating, setCreating] = useState(false);
   const rows = s.contracts.filter((c) => scope.includes(c.entityId) && (!only || c.type === only)).map((c) => contractSummary(s, c.id));
   return (
@@ -160,18 +160,18 @@ export function Contracts({ only }: { only?: Contract['type'] }) {
         { header: 'Pending COs', num: true, cell: (r) => (r.pendingCOs ? <M v={r.pendingCOs} /> : '—') }, { header: 'Revised', num: true, cell: (r) => <M v={r.revised} /> }, { header: 'Billed', num: true, cell: (r) => <M v={r.billed} /> }, { header: 'Paid', num: true, cell: (r) => <M v={r.paid} /> },
         { header: 'Retainage held', num: true, cell: (r) => <M v={r.retainageHeld} /> }, { header: 'Remaining', num: true, cell: (r) => <M v={r.remaining} /> }]} /></Card>
       {open && <ContractModal id={open} onClose={() => setOpen(null)} />}
-      {creating && <ContractForm type={only} onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); setOpen(id); }} act={act} toast={toast} />}
+      {creating && <ContractForm type={only} onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); setOpen(id); }} />}
     </div>
   );
 }
 
-function ContractForm({ type, onClose, onDone, act, toast }: { type?: Contract['type']; onClose: () => void; onDone: (id: ID) => void; act: ReturnType<typeof useCtx>['act']; toast: ReturnType<typeof useCtx>['toast'] }) {
-  const { s, scope, asOf } = useCtx();
+function ContractForm({ type, onClose, onDone }: { type?: Contract['type']; onClose: () => void; onDone: (id: ID) => void }) {
+  const { s, scope, asOf, run, toast } = useCtx();
   const projects = s.projects.filter((p) => scope.includes(p.entityId));
   const [f, setF] = useState({ projectId: projects[0]?.id ?? '', vendorId: s.vendors[0]?.id ?? '', number: '', title: '', type: type ?? ('subcontract' as Contract['type']), retainage: '5', date: asOf });
   const [lines, setLines] = useState([{ costCodeId: s.costCodes[6].id, amount: '' }]);
   const save = () => { let parsed; try { parsed = lines.map((l) => ({ costCodeId: l.costCodeId, amount: toCents(l.amount) })); } catch { return toast('Enter valid schedule-of-values amounts', 'error'); }
-    const c = act((d, a) => createContract(d, a, { projectId: f.projectId, vendorId: f.vendorId, number: f.number, title: f.title, type: f.type, retainageBps: Math.round(Number(f.retainage || 0) * 100), status: 'executed', date: f.date, lines: parsed }), 'Contract executed — commitment recorded'); if (c) onDone(c.id); };
+    run<{ id: string }>('contract.create', { projectId: f.projectId, vendorId: f.vendorId, number: f.number, title: f.title, type: f.type, retainageBps: Math.round(Number(f.retainage || 0) * 100), status: 'executed', date: f.date, lines: parsed }, 'Contract executed — commitment recorded').then((c) => { if (c) onDone(c.id); }); };
   return (
     <Modal wide title={type === 'po' ? 'New purchase order' : 'New contract'} onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save as executed</button></>}>
       <div className="form-grid">
@@ -192,7 +192,7 @@ function ContractForm({ type, onClose, onDone, act, toast }: { type?: Contract['
 }
 
 function ContractModal({ id, onClose }: { id: ID; onClose: () => void }) {
-  const { s, act, go, toast, asOf } = useCtx();
+  const { s, run, go, toast, asOf } = useCtx();
   const c = s.contracts.find((x) => x.id === id);
   const [co, setCo] = useState({ number: '', costCodeId: c?.lines[0].costCodeId ?? '', amount: '', description: '' });
   if (!c) return null;
@@ -211,13 +211,13 @@ function ContractModal({ id, onClose }: { id: ID; onClose: () => void }) {
         { header: '% billed', num: true, cell: (l) => { const rev = l.amount + cos.filter((x) => x.status === 'approved' && x.costCodeId === l.costCodeId).reduce((a, x) => a + x.amount, 0); const p = billedBy(l.costCodeId) / Math.max(1, rev); return <span className={p > 1 ? 'neg' : ''}>{(p * 100).toFixed(0)}%</span>; } }]} />
       <h3>Change orders</h3>
       <Table rows={cos} empty="No change orders." cols={[{ header: 'Number', cell: (x) => x.number }, { header: 'Description', cell: (x) => x.description }, { header: 'Cost code', cell: (x) => s.costCodes.find((cc) => cc.id === x.costCodeId)?.code }, { header: 'Status', cell: (x) => <Status s={x.status} /> }, { header: 'Amount', num: true, cell: (x) => <Money v={x.amount} /> },
-        { header: '', cell: (x) => (x.status === 'pending' ? <div className="row"><button className="btn sm primary" onClick={() => act((d, a) => decideChangeOrder(d, a, x.id, 'approved'), 'Change order approved — commitment updated')}>Approve</button><button className="btn sm" onClick={() => act((d, a) => decideChangeOrder(d, a, x.id, 'rejected'), 'Change order rejected')}>Reject</button></div> : <span className="muted small">{s.users.find((u) => u.id === x.decidedBy)?.name}</span>) }]} />
+        { header: '', cell: (x) => (x.status === 'pending' ? <div className="row"><button className="btn sm primary" onClick={() => run('changeOrder.decide', { coId: x.id, decision: 'approved' }, 'Change order approved — commitment updated')}>Approve</button><button className="btn sm" onClick={() => run('changeOrder.decide', { coId: x.id, decision: 'rejected' }, 'Change order rejected')}>Reject</button></div> : <span className="muted small">{s.users.find((u) => u.id === x.decidedBy)?.name}</span>) }]} />
       <div className="form-grid">
         <Field label="New CO number"><input value={co.number} onChange={(e) => setCo({ ...co, number: e.target.value })} placeholder="CO-04" /></Field>
         <Field label="Cost code"><select value={co.costCodeId} onChange={(e) => setCo({ ...co, costCodeId: e.target.value })}>{s.costCodes.map((cc) => <option key={cc.id} value={cc.id}>{cc.code} {cc.name}</option>)}</select></Field>
         <Field label="Amount (+/−)"><input value={co.amount} onChange={(e) => setCo({ ...co, amount: e.target.value })} /></Field>
         <Field label="Description"><input value={co.description} onChange={(e) => setCo({ ...co, description: e.target.value })} /></Field>
-        <div className="field"><span>&nbsp;</span><button className="btn" onClick={() => { let amount = 0; try { amount = toCents(co.amount); } catch { return toast('Enter a valid amount', 'error'); } if (act((d, a) => addChangeOrder(d, a, { contractId: id, number: co.number || `CO-${cos.length + 1}`, costCodeId: co.costCodeId, amount, description: co.description, date: asOf }), 'Change order added as pending')) setCo({ ...co, number: '', amount: '', description: '' }); }}>Add pending change order</button></div>
+        <div className="field"><span>&nbsp;</span><button className="btn" onClick={() => { let amount = 0; try { amount = toCents(co.amount); } catch { return toast('Enter a valid amount', 'error'); } run('changeOrder.add', { contractId: id, number: co.number || `CO-${cos.length + 1}`, costCodeId: co.costCodeId, amount, description: co.description, date: asOf }, 'Change order added as pending').then((r) => { if (r !== undefined) setCo({ ...co, number: '', amount: '', description: '' }); }); }}>Add pending change order</button></div>
       </div>
       <h3>Invoices against this contract</h3>
       <Table rows={bills} onRow={(b) => { onClose(); go('ap-inbox', { bill: b.id }); }} empty="No invoices yet." cols={[{ header: 'Invoice', cell: (b) => b.invoiceNumber }, { header: 'Date', cell: (b) => b.invoiceDate }, { header: 'Status', cell: (b) => <Status s={b.status} /> }, { header: 'Billed', num: true, cell: (b) => fmt(b.lines.filter((l) => l.contractId === id).reduce((a, l) => a + l.amount, 0)) }, { header: 'Retainage', num: true, cell: (b) => fmt(b.retainageHeld) }, { header: 'Open', num: true, cell: (b) => fmt(openBalance(b)) }]} />
@@ -227,14 +227,14 @@ function ContractModal({ id, onClose }: { id: ID; onClose: () => void }) {
 }
 
 export function ChangeOrders() {
-  const { s, scope, act, go } = useCtx();
+  const { s, scope, run, go } = useCtx();
   const rows = s.changeOrders.map((co) => ({ co, c: s.contracts.find((x) => x.id === co.contractId)! })).filter((x) => scope.includes(x.c.entityId)).sort((a, b) => b.co.date.localeCompare(a.co.date));
   return (
     <div className="grid">
       <PageHead title="Change Orders" sub="Pending change orders are shown on the budget but do not change commitments or the forecast until approved (controller or executive). Create change orders from the contract." />
       <Card><Table rows={rows} onRow={(x) => go('contracts', { contract: x.c.id })} empty="No change orders in this scope." cols={[{ header: 'Number', cell: (x) => x.co.number }, { header: 'Contract', cell: (x) => <span className="mono">{x.c.number}</span> }, { header: 'Project', cell: (x) => s.projects.find((p) => p.id === x.c.projectId)?.name },
         { header: 'Description', cell: (x) => x.co.description }, { header: 'Cost code', cell: (x) => { const cc = s.costCodes.find((c) => c.id === x.co.costCodeId); return `${cc?.code} ${cc?.name}`; } }, { header: 'Date', cell: (x) => x.co.date }, { header: 'Status', cell: (x) => <Status s={x.co.status} /> },
-        { header: 'Amount', num: true, cell: (x) => <Money v={x.co.amount} /> }, { header: '', cell: (x) => (x.co.status === 'pending' ? <div className="row" onClick={(e) => e.stopPropagation()}><button className="btn sm primary" onClick={() => act((d, a) => decideChangeOrder(d, a, x.co.id, 'approved'), 'Approved')}>Approve</button><button className="btn sm" onClick={() => act((d, a) => decideChangeOrder(d, a, x.co.id, 'rejected'), 'Rejected')}>Reject</button></div> : '') }]} /></Card>
+        { header: 'Amount', num: true, cell: (x) => <Money v={x.co.amount} /> }, { header: '', cell: (x) => (x.co.status === 'pending' ? <div className="row" onClick={(e) => e.stopPropagation()}><button className="btn sm primary" onClick={() => run('changeOrder.decide', { coId: x.co.id, decision: 'approved' }, 'Approved')}>Approve</button><button className="btn sm" onClick={() => run('changeOrder.decide', { coId: x.co.id, decision: 'rejected' }, 'Rejected')}>Reject</button></div> : '') }]} /></Card>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AGING_LABELS, bucketOf } from '../../domain/ap';
-import { arAging, createCustomer, createInvoice, invoiceOpen, receivePayment } from '../../domain/ar';
+import { arAging, invoiceOpen } from '../../domain/ar';
 import { addDays, daysBetween } from '../../domain/core';
 import { fmt, toCents } from '../../domain/money';
 import type { ID } from '../../domain/types';
@@ -66,7 +66,7 @@ function Collections() {
 }
 
 function Customers({ q }: { q: string }) {
-  const { s, scope, act } = useCtx();
+  const { s, scope, run } = useCtx();
   const [f, setF] = useState({ name: '', entityId: scope[0], type: 'customer' as 'customer' | 'tenant' });
   const rows = s.customers.filter((c) => scope.includes(c.entityId) && (!q || c.name.toLowerCase().includes(q.toLowerCase())));
   return (
@@ -75,7 +75,7 @@ function Customers({ q }: { q: string }) {
         <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Billing entity"><select value={f.entityId} onChange={(e) => setF({ ...f, entityId: e.target.value })}>{scope.map((id) => <option key={id} value={id}>{s.entities.find((e) => e.id === id)?.name}</option>)}</select></Field>
         <Field label="Type"><select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value as 'customer' })}><option value="customer">Customer</option><option value="tenant">Tenant</option></select></Field>
-        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { if (act((d, a) => createCustomer(d, a, f), 'Customer created')) setF({ ...f, name: '' }); }}>Create customer</button></div>
+        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { run('customer.create', f, 'Customer created').then((r) => { if (r !== undefined) setF({ ...f, name: '' }); }); }}>Create customer</button></div>
       </div></Card>
       <Card><Table rows={rows} cols={[{ header: 'Name', cell: (c) => c.name }, { header: 'Type', cell: (c) => c.type }, { header: 'Entity', cell: (c) => s.entities.find((e) => e.id === c.entityId)?.name },
         { header: 'Monthly rent', num: true, cell: (c) => (c.monthlyRent ? fmt(c.monthlyRent) : '') }, { header: 'Lease end', cell: (c) => c.leaseEnd ?? '' },
@@ -86,7 +86,7 @@ function Customers({ q }: { q: string }) {
 }
 
 function InvoiceForm({ onClose }: { onClose: () => void }) {
-  const { s, scope, act, asOf, toast } = useCtx();
+  const { s, scope, run, asOf, toast } = useCtx();
   const customers = s.customers.filter((c) => scope.includes(c.entityId));
   const [f, setF] = useState({ customerId: customers[0]?.id ?? '', date: asOf, dueDate: addDays(asOf, 30), description: '', accountNumber: '4000', amount: '' });
   const c = s.customers.find((x) => x.id === f.customerId);
@@ -94,7 +94,7 @@ function InvoiceForm({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="New invoice" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => {
       let amount = 0; try { amount = toCents(f.amount); } catch { return toast('Enter a valid amount', 'error'); }
-      if (act((d, a) => createInvoice(d, a, { customerId: f.customerId, date: f.date, dueDate: f.dueDate, description: f.description, lines: [{ accountNumber: f.accountNumber, amount, description: f.description }] }), 'Invoice posted: Dr A/R, Cr revenue')) onClose(); }}>Create and post</button></>}>
+      run('invoice.create', { customerId: f.customerId, date: f.date, dueDate: f.dueDate, description: f.description, lines: [{ accountNumber: f.accountNumber, amount, description: f.description }] }, 'Invoice posted: Dr A/R, Cr revenue').then((r) => { if (r !== undefined) onClose(); }); }}>Create and post</button></>}>
       <div className="form-grid">
         <Field label="Customer"><select value={f.customerId} onChange={(e) => setF({ ...f, customerId: e.target.value })}>{customers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
         <Field label="Revenue account"><select value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value })}>{revenue.map((a) => <option key={a.id} value={a.number}>{a.number} {a.name}</option>)}</select></Field>
@@ -109,7 +109,7 @@ function InvoiceForm({ onClose }: { onClose: () => void }) {
 }
 
 function ReceiptForm({ onClose }: { onClose: () => void }) {
-  const { s, scope, act, asOf, toast } = useCtx();
+  const { s, scope, run, asOf, toast } = useCtx();
   const customers = s.customers.filter((c) => scope.includes(c.entityId));
   const withOpen = customers.filter((c) => s.arInvoices.some((i) => i.customerId === c.id && invoiceOpen(i) > 0));
   const [f, setF] = useState({ customerId: (withOpen[0] ?? customers[0])?.id ?? '', amount: '', date: asOf, reference: '' });
@@ -123,7 +123,7 @@ function ReceiptForm({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Record customer receipt" onClose={onClose} foot={<><span style={{ marginRight: 'auto' }}>Applied {fmt(applied)} · <span className={amount - applied < 0 ? 'neg' : ''}>Unapplied {fmt(amount - applied)}</span></span><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => {
       if (!bank) return toast('This entity has no operating bank account', 'error');
-      if (act((d, a) => receivePayment(d, a, { customerId: f.customerId, amount, date: f.date, bankAccountId: bank.id, reference: f.reference, applications: Object.entries(apply).map(([invoiceId, v]) => ({ invoiceId, amount: cents(v) })).filter((x) => x.amount > 0) }), 'Receipt recorded')) onClose(); }}>Record receipt</button></>}>
+      run('receipt.record', { customerId: f.customerId, amount, date: f.date, bankAccountId: bank.id, reference: f.reference, applications: Object.entries(apply).map(([invoiceId, v]) => ({ invoiceId, amount: cents(v) })).filter((x) => x.amount > 0) }, 'Receipt recorded').then((r) => { if (r !== undefined) onClose(); }); }}>Record receipt</button></>}>
       <div className="form-grid">
         <Field label="Customer"><select value={f.customerId} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setApply({}); }}>{customers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
         <Field label="Amount received"><input value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="0.00" inputMode="decimal" /></Field>

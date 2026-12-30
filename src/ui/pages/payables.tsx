@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { extractInvoice, recommend, type Extraction } from '../../ai/classifier';
-import { AGING_LABELS, apAging, approvalBlocker, approveBill, bucketOf, createBill, createVendor, openBalance, payBill, pendingRoles, rejectBill, scheduleBill, submitBill, verifyVendorBank } from '../../domain/ap';
-import { addDays, daysBetween, nextId } from '../../domain/core';
+import { AGING_LABELS, apAging, approvalBlocker, bucketOf, openBalance, pendingRoles } from '../../domain/ap';
+import { addDays, daysBetween } from '../../domain/core';
 import { fmt, toCents } from '../../domain/money';
 import type { Bill, BillStatus, ID, Payment } from '../../domain/types';
 import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs } from '../components';
@@ -71,7 +71,7 @@ function Aging({ onOpen }: { onOpen: (id: ID) => void }) {
 }
 
 function Vendors({ q }: { q: string }) {
-  const { s, act, asOf } = useCtx();
+  const { s, run, asOf } = useCtx();
   const [f, setF] = useState({ name: '', category: 'Subcontractor', w9OnFile: false, is1099: false, coiExpires: '', defaultAccountNumber: '1510' });
   const rows = s.vendors.filter((v) => !q || v.name.toLowerCase().includes(q.toLowerCase()));
   return (
@@ -84,14 +84,14 @@ function Vendors({ q }: { q: string }) {
           <Field label="Insurance certificate expires"><input type="date" value={f.coiExpires} onChange={(e) => setF({ ...f, coiExpires: e.target.value })} /></Field>
           <label className="row"><input type="checkbox" checked={f.w9OnFile} onChange={(e) => setF({ ...f, w9OnFile: e.target.checked })} /> W-9 on file</label>
           <label className="row"><input type="checkbox" checked={f.is1099} onChange={(e) => setF({ ...f, is1099: e.target.checked })} /> 1099 vendor</label>
-          <div><button className="btn primary" onClick={() => { if (act((d, a) => createVendor(d, a, { ...f, coiExpires: f.coiExpires || undefined, bankVerified: false }), 'Vendor created — bank details unverified')) setF({ ...f, name: '' }); }}>Create vendor</button></div>
+          <div><button className="btn primary" onClick={() => { run('vendor.create', { name: f.name, category: f.category, w9OnFile: f.w9OnFile, is1099: f.is1099, coiExpires: f.coiExpires || undefined, defaultAccountNumber: f.defaultAccountNumber || undefined }, 'Vendor created — bank details unverified').then((r) => { if (r !== undefined) setF({ ...f, name: '' }); }); }}>Create vendor</button></div>
         </div>
         <p className="muted small" style={{ marginBottom: 0 }}>New vendors always start with unverified bank details. Only a controller can mark them verified, and ACH or wire payments are blocked until then. This app stores no bank account numbers.</p>
       </Card>
       <Card>
         <Table rows={rows} cols={[{ header: 'Vendor', cell: (v) => v.name }, { header: 'Category', cell: (v) => v.category }, { header: 'W-9', cell: (v) => (v.w9OnFile ? <Badge tone="ok">on file</Badge> : <Badge tone="bad">missing</Badge>) },
           { header: 'Insurance', cell: (v) => (!v.coiExpires ? <span className="muted">not tracked</span> : v.coiExpires < asOf ? <Badge tone="bad">expired {v.coiExpires}</Badge> : <Badge tone="ok">to {v.coiExpires}</Badge>) }, { header: '1099', cell: (v) => (v.is1099 ? 'Yes' : '') },
-          { header: 'Bank details', cell: (v) => (v.bankVerified ? <Badge tone="ok">verified</Badge> : <><Badge tone="warn">unverified</Badge> <button className="btn sm" onClick={() => act((d, a) => verifyVendorBank(d, a, v.id), 'Marked verified')}>Mark verified</button></>) },
+          { header: 'Bank details', cell: (v) => (v.bankVerified ? <Badge tone="ok">verified</Badge> : <><Badge tone="warn">unverified</Badge> <button className="btn sm" onClick={() => run('vendor.verifyBank', { vendorId: v.id }, 'Marked verified')}>Mark verified</button></>) },
           { header: 'Open balance', num: true, cell: (v) => fmt(s.bills.filter((b) => b.vendorId === v.id).reduce((a, b) => a + openBalance(b), 0)) }]} />
       </Card>
     </div>
@@ -99,7 +99,7 @@ function Vendors({ q }: { q: string }) {
 }
 
 function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
-  const { s, me, act, go, asOf } = useCtx();
+  const { s, me, run, go, asOf } = useCtx();
   const b = s.bills.find((x) => x.id === id);
   const [reason, setReason] = useState(''); const [je, setJe] = useState<ID | null>(null);
   const banks = s.bankAccounts.filter((x) => b && x.entityId === b.entityId && !x.restricted);
@@ -110,7 +110,7 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const payments = s.payments.filter((p) => p.billId === b.id);
   const reconciled = (p: Payment) => { const j = s.journal.find((x) => x.id === p.jeId); return s.bankTxns.find((t) => j?.lines.some((l) => l.id === t.matchedLineId)); };
   const name = (uid: ID) => s.users.find((u) => u.id === uid)?.name;
-  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } act((d, a) => payBill(d, a, { billId: b.id, ...pay, amount }), `Payment of ${fmt(amount)} recorded (simulated)`); };
+  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } run('bill.pay', { billId: b.id, ...pay, amount }, `Payment of ${fmt(amount)} recorded (simulated)`); };
   return (
     <Modal wide title={<>{v.name} · {b.invoiceNumber} <Status s={b.status} /></>} onClose={onClose}>
       <div className="grid g2">
@@ -140,10 +140,10 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
       </div>
       <div className="card pad" style={{ background: 'var(--surface-2)' }}>
         <h3>Actions for {me.name} ({me.roles.join(', ')})</h3>
-        {(b.status === 'needs_review' || b.status === 'disputed') && <div className="row"><button className="btn primary" onClick={() => act((d, a) => submitBill(d, a, b.id), 'Submitted for approval')}>Submit for approval</button><span className="muted small">Routes to: {b.requiredRoles.join(' + ')}</span></div>}
-        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker} onClick={() => act((d, a) => approveBill(d, a, b.id), 'Approval recorded')}>Approve</button>{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
+        {(b.status === 'needs_review' || b.status === 'disputed') && <div className="row"><button className="btn primary" onClick={() => run('bill.submit', { billId: b.id }, 'Submitted for approval')}>Submit for approval</button><span className="muted small">Routes to: {b.requiredRoles.join(' + ')}</span></div>}
+        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker} onClick={() => run('bill.approve', { billId: b.id }, 'Approval recorded')}>Approve</button>{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
         {!b.jeId && b.status !== 'rejected' && <div className="row" style={{ marginTop: 8 }}><input placeholder="Reason (required to reject or dispute)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
-          <button className="btn" onClick={() => act((d, a) => rejectBill(d, a, b.id, reason, 'disputed'), 'Marked disputed')}>Dispute</button><button className="btn danger" onClick={() => act((d, a) => rejectBill(d, a, b.id, reason), 'Bill rejected')}>Reject</button></div>}
+          <button className="btn" onClick={() => run('bill.reject', { billId: b.id, reason, as: 'disputed' }, 'Marked disputed')}>Dispute</button><button className="btn danger" onClick={() => run('bill.reject', { billId: b.id, reason }, 'Bill rejected')}>Reject</button></div>}
         {(b.status === 'approved' || b.status === 'scheduled') && <>
           <div className="form-grid">
             <Field label={`Amount (blank = ${fmt(open)})`}><input value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} placeholder={(open / 100).toFixed(2)} inputMode="decimal" /></Field>
@@ -153,7 +153,7 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <Field label="Reference"><input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Check no. / trace" /></Field>
           </div>
           <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={doPay}>Record simulated payment</button>
-            {b.status === 'approved' && <><input type="date" value={sched} onChange={(e) => setSched(e.target.value)} aria-label="Schedule date" /><button className="btn" onClick={() => act((d, a) => scheduleBill(d, a, b.id, sched), 'Payment scheduled')}>Schedule</button></>}
+            {b.status === 'approved' && <><input type="date" value={sched} onChange={(e) => setSched(e.target.value)} aria-label="Schedule date" /><button className="btn" onClick={() => run('bill.schedule', { billId: b.id, date: sched }, 'Payment scheduled')}>Schedule</button></>}
             <span className="muted small">Records Dr A/P, Cr Cash. No bank or payment provider is contacted.</span></div></>}
         {b.status === 'paid' && <p className="muted" style={{ margin: 0 }}>Paid in full{b.retainageHeld > 0 ? `; ${fmt(b.retainageHeld)} retainage remains held (release workflow is planned)` : ''}.</p>}
         {b.status === 'rejected' && <p className="muted" style={{ margin: 0 }}>Rejected. The invoice number is free to be entered again.</p>}
@@ -167,7 +167,7 @@ interface FLine { accountNumber: string; amount: string; description: string; pr
 const blank: FLine = { accountNumber: '', amount: '', description: '', projectId: '', costCodeId: '', contractId: '' };
 
 function BillForm({ onClose, onCreated }: { onClose: () => void; onCreated: (id: ID) => void }) {
-  const { s, scope, act, asOf, toast } = useCtx();
+  const { s, scope, run, asOf, toast } = useCtx();
   const [text, setText] = useState(''); const [ex, setEx] = useState<Extraction | null>(null);
   const [f, setF] = useState({ entityId: scope.length === 1 ? scope[0] : '', vendorId: '', invoiceNumber: '', invoiceDate: asOf, dueDate: addDays(asOf, 30), description: '', retainage: '0' });
   const [lines, setLines] = useState<FLine[]>([{ ...blank }]);
@@ -189,17 +189,17 @@ function BillForm({ onClose, onCreated }: { onClose: () => void; onCreated: (id:
     let parsed; try { parsed = lines.map((l) => ({ accountNumber: l.accountNumber || (l.projectId ? '1510' : ''), amount: toCents(l.amount), description: l.description || f.description, projectId: l.projectId || undefined, costCodeId: l.costCodeId || undefined, contractId: l.contractId || undefined })); }
     catch (e) { return toast((e as Error).message, 'error'); }
     if (!f.entityId || !f.vendorId) return toast('Choose an entity and a vendor', 'error');
-    const bill = act((d, a) => {
-      const b = createBill(d, a, { entityId: f.entityId, vendorId: f.vendorId, invoiceNumber: f.invoiceNumber, invoiceDate: f.invoiceDate, dueDate: f.dueDate, description: f.description, lines: parsed, retainageBps: Math.round(Number(f.retainage || 0) * 100), sourceText: text || undefined });
+    run<{ id: string }>('bill.create', { entityId: f.entityId, vendorId: f.vendorId, invoiceNumber: f.invoiceNumber, invoiceDate: f.invoiceDate, dueDate: f.dueDate, description: f.description, lines: parsed,
+      retainageBps: Math.round(Number(f.retainage || 0) * 100), sourceText: text || undefined, submit }, submit ? 'Bill entered and routed for approval' : 'Bill saved for review').then((b) => {
+      if (!b) return;
       if (rec.confidence > 0) {
+        // Record what the classifier suggested and whether the person kept it. Logging never blocks the bill.
         const l = parsed[0], same = (rec.accountNumber ?? '') === l.accountNumber && (rec.projectId ?? undefined) === l.projectId && (rec.costCodeId ?? undefined) === l.costCodeId;
-        d.aiLog.push({ id: nextId(d, 'AI'), at: new Date().toISOString(), agent: 'AP classifier (rules-v1)', subject: b.id, confidence: rec.confidence, outcome: same ? 'accepted' : 'modified',
-          recommendation: `${rec.accountNumber ?? '—'} / ${d.projects.find((p) => p.id === rec.projectId)?.name ?? 'no project'} / ${d.costCodes.find((c) => c.id === rec.costCodeId)?.code ?? 'no cost code'}` });
+        run('ai.log', { agent: 'AP classifier (rules-v1)', subject: b.id, confidence: rec.confidence, outcome: same ? 'accepted' : 'modified',
+          recommendation: `${rec.accountNumber ?? '—'} / ${s.projects.find((p) => p.id === rec.projectId)?.name ?? 'no project'} / ${s.costCodes.find((c) => c.id === rec.costCodeId)?.code ?? 'no cost code'}` });
       }
-      if (submit) submitBill(d, a, b.id);
-      return b;
-    }, submit ? 'Bill entered and routed for approval' : 'Bill saved for review');
-    if (bill) onCreated(bill.id);
+      onCreated(b.id);
+    });
   };
   return (
     <Modal wide title="New vendor bill" onClose={onClose} foot={<><span style={{ marginRight: 'auto' }}>Total <strong>{fmt(total)}</strong>{Number(f.retainage) > 0 && <span className="muted"> · retainage {f.retainage}% withheld on approval</span>}</span><button className="btn" onClick={onClose}>Cancel</button><button className="btn" onClick={() => save(false)}>Save for review</button><button className="btn primary" onClick={() => save(true)}>Save and submit for approval</button></>}>

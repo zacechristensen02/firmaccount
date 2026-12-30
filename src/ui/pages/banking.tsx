@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import { acceptMatch, addBankTxn, cashLines, categorizeTxn, createBankAccount, importCsv, reconSummary, simulateFeed, suggestMatches, unmatch } from '../../domain/banking';
-import { nextId } from '../../domain/core';
+import { cashLines, reconSummary, suggestMatches } from '../../domain/banking';
 import { fmt, toCents } from '../../domain/money';
 import type { ID } from '../../domain/types';
 import { Badge, Card, Confidence, Field, Money, PageHead, Table } from '../components';
@@ -20,7 +19,7 @@ const BankPicker = ({ banks, value, onChange }: { banks: { id: ID; name: string;
 };
 
 export function Banking() {
-  const { s, scope, act, go, asOf, toast } = useCtx();
+  const { s, scope, run, go, asOf, toast } = useCtx();
   const { banks, bankId, setBankId, bank } = useBank();
   const [csv, setCsv] = useState(''); const [m, setM] = useState({ date: asOf, description: '', amount: '' });
   const [nb, setNb] = useState({ entityId: scope[0], name: '', institution: '', last4: '', restricted: false });
@@ -37,7 +36,7 @@ export function Banking() {
         ]} />
       </Card>
       {bank && <>
-        <Card title={`Transactions — ${bank.name}`} right={<><BankPicker banks={banks} value={bankId} onChange={setBankId} /><button className="btn" onClick={() => { const n = act((d, a) => simulateFeed(d, a, bankId)); if (n !== undefined) toast(n ? `${n} simulated bank transaction${n > 1 ? 's' : ''} added` : 'Nothing to simulate: every ledger cash line already has a bank item'); }}>Run simulated bank feed</button><button className="btn primary" onClick={() => go('reconciliation', { bank: bankId })}>Reconcile</button></>}>
+        <Card title={`Transactions — ${bank.name}`} right={<><BankPicker banks={banks} value={bankId} onChange={setBankId} /><button className="btn" onClick={() => { run<number>('bank.simulateFeed', { bankAccountId: bankId }).then((n) => { if (n !== undefined) toast(n ? `${n} simulated bank transaction${n > 1 ? 's' : ''} added` : 'Nothing to simulate: every ledger cash line already has a bank item'); }); }}>Run simulated bank feed</button><button className="btn primary" onClick={() => go('reconciliation', { bank: bankId })}>Reconcile</button></>}>
           <Table rows={txns.slice(0, 200)} rowKey={(t) => t.id} empty="No bank transactions yet. Run the simulated feed, import a CSV, or add one manually." cols={[{ header: 'Date', cell: (t) => t.date }, { header: 'Description', cell: (t) => t.description }, { header: 'Source', cell: (t) => <Badge tone={t.source === 'simulated_feed' ? 'warn' : undefined}>{t.source.replace('_', ' ')}</Badge> },
             { header: 'Status', cell: (t) => (t.matchedLineId ? <Badge tone="ok">matched</Badge> : <Badge tone="warn">unmatched</Badge>) }, { header: 'Amount', num: true, cell: (t) => <Money v={t.amount} color /> }]} />
         </Card>
@@ -46,11 +45,11 @@ export function Banking() {
             <Field label="Date"><input type="date" value={m.date} onChange={(e) => setM({ ...m, date: e.target.value })} /></Field>
             <Field label="Description"><input value={m.description} onChange={(e) => setM({ ...m, description: e.target.value })} /></Field>
             <Field label="Amount (negative = money out)"><input value={m.amount} onChange={(e) => setM({ ...m, amount: e.target.value })} placeholder="-1250.00" /></Field>
-            <div className="field"><span>&nbsp;</span><button className="btn" onClick={() => { let amount = 0; try { amount = toCents(m.amount); } catch { return toast('Enter a valid amount', 'error'); } if (act((d, a) => addBankTxn(d, a, { bankAccountId: bankId, ...m, amount, source: 'manual' }), 'Bank transaction added')) setM({ ...m, description: '', amount: '' }); }}>Add</button></div>
+            <div className="field"><span>&nbsp;</span><button className="btn" onClick={() => { let amount = 0; try { amount = toCents(m.amount); } catch { return toast('Enter a valid amount', 'error'); } run('bank.addTxn', { bankAccountId: bankId, date: m.date, description: m.description, amount }, 'Bank transaction added').then((r) => { if (r !== undefined) setM({ ...m, description: '', amount: '' }); }); }}>Add</button></div>
           </div></Card>
           <Card title="Import CSV" pad>
             <textarea rows={4} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'date,description,amount\n2026-12-22,"CHECK 1042 ACME PAVING",-27000.00\n2026-12-23,DEPOSIT,12500.00'} />
-            <div className="row" style={{ marginTop: 8 }}><button className="btn" disabled={!csv.trim()} onClick={() => { const r = act((d, a) => importCsv(d, a, bankId, csv)); if (r) { toast(`${r.imported} imported, ${r.skipped.length} skipped${r.skipped[0] ? ` — ${r.skipped[0]}` : ''}`, r.skipped.length ? 'error' : 'ok'); if (r.imported) setCsv(''); } }}>Import rows</button>
+            <div className="row" style={{ marginTop: 8 }}><button className="btn" disabled={!csv.trim()} onClick={() => { run<{ imported: number; skipped: string[] }>('bank.importCsv', { bankAccountId: bankId, text: csv }).then((r) => { if (r) { toast(`${r.imported} imported, ${r.skipped.length} skipped${r.skipped[0] ? ` — ${r.skipped[0]}` : ''}`, r.skipped.length ? 'error' : 'ok'); if (r.imported) setCsv(''); } }); }}>Import rows</button>
               <span className="muted small">Three columns: date (YYYY-MM-DD), description, amount. Quote values that contain commas. Exact duplicates are skipped.</span></div>
           </Card>
         </div></>}
@@ -60,14 +59,14 @@ export function Banking() {
         <Field label="Institution"><input value={nb.institution} onChange={(e) => setNb({ ...nb, institution: e.target.value })} /></Field>
         <Field label="Last 4 digits"><input value={nb.last4} maxLength={4} onChange={(e) => setNb({ ...nb, last4: e.target.value.replace(/\D/g, '') })} /></Field>
         <label className="row"><input type="checkbox" checked={nb.restricted} onChange={(e) => setNb({ ...nb, restricted: e.target.checked })} /> Restricted cash</label>
-        <div><button className="btn" onClick={() => { if (act((d, a) => createBankAccount(d, a, nb), 'Bank account added')) setNb({ ...nb, name: '', institution: '', last4: '' }); }}>Add account</button></div>
+        <div><button className="btn" onClick={() => { run('bank.createAccount', nb, 'Bank account added').then((r) => { if (r !== undefined) setNb({ ...nb, name: '', institution: '', last4: '' }); }); }}>Add account</button></div>
       </div><p className="muted small" style={{ marginBottom: 0 }}>Each bank account maps to one cash GL account in its own entity (1000 operating or 1010 restricted). Only the last four digits are stored.</p></Card>
     </div>
   );
 }
 
 export function Reconciliation() {
-  const { s, act, me } = useCtx();
+  const { s, run, me, toast } = useCtx();
   const { banks, bankId, setBankId, bank } = useBank();
   const [dismissed, setDismissed] = useState<string[]>([]); const [je, setJe] = useState<ID | null>(null);
   const [manual, setManual] = useState<Record<ID, ID>>({}); const [cat, setCat] = useState<Record<ID, string>>({});
@@ -80,8 +79,7 @@ export function Reconciliation() {
   const matched = s.bankTxns.filter((t) => t.bankAccountId === bankId && t.matchedLineId).sort((a, b) => (b.matchedAt ?? '').localeCompare(a.matchedAt ?? '')).slice(0, 15);
   const lines = cashLines(s, bankId);
   const expense = s.accounts.filter((a) => a.entityId === bank.entityId && a.active && (a.type === 'expense' || a.type === 'revenue')).sort((a, b) => a.number.localeCompare(b.number));
-  const log = (d: Parameters<Parameters<typeof act>[0]>[0], subject: string, rec: string, confidence: number, outcome: 'accepted' | 'rejected') =>
-    d.aiLog.push({ id: nextId(d, 'AI'), at: new Date().toISOString(), agent: 'Reconciliation (rules-v1)', subject, recommendation: rec, confidence, outcome });
+  const log = (subject: string, rec: string, confidence: number, outcome: 'accepted' | 'rejected') => { run('ai.log', { agent: 'Reconciliation (rules-v1)', subject, recommendation: rec, confidence, outcome }); };
   return (
     <div className="grid">
       <PageHead title="Reconciliation" sub="Match what the bank reported to what the books recorded. Matching links the two records; it never changes a posted journal entry.">
@@ -92,20 +90,20 @@ export function Reconciliation() {
           <div className="kpi" key={l as string} style={{ cursor: 'default' }}><div className="label">{l}</div><div className="value" style={{ fontSize: 16 }}>{fmt(v as number)}</div></div>)}
         <div className="kpi" style={{ cursor: 'default' }}><div className="label">Unexplained difference</div><div className="value" style={{ fontSize: 16 }}>{sum.difference === 0 ? <span className="pos">$0.00 ✓</span> : <span className="neg">{fmt(sum.difference)}</span>}</div></div>
       </div>
-      <Card title={`Suggested matches (${live.length})`} right={<><Badge>rules engine · no LLM</Badge>{live.filter((m) => m.confidence >= 0.9).length > 1 && <button className="btn sm" onClick={() => act((d, a) => { for (const m of live.filter((x) => x.confidence >= 0.9)) { acceptMatch(d, a, m.txn.id, m.candidate.line.id); log(d, m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'accepted'); } }, 'High-confidence matches accepted')}>Accept all ≥ 90%</button>}</>}>
+      <Card title={`Suggested matches (${live.length})`} right={<><Badge>rules engine · no LLM</Badge>{live.filter((m) => m.confidence >= 0.9).length > 1 && <button className="btn sm" onClick={async () => { for (const m of live.filter((x) => x.confidence >= 0.9)) { if ((await run('bank.acceptMatch', { txnId: m.txn.id, lineId: m.candidate.line.id })) === undefined) return; log(m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'accepted'); } toast('High-confidence matches accepted'); }}>Accept all ≥ 90%</button>}</>}>
         <Table rows={live} rowKey={(m) => m.txn.id} empty={sum.unmatchedBank.length ? 'No ledger line has the same amount as the remaining bank items.' : 'Nothing to match. Bank items arrive from Banking → simulated feed, CSV or manual entry.'} cols={[
           { header: 'Bank transaction', cell: (m) => <><div>{m.txn.date} · {m.txn.description}</div><div className="muted small">{m.txn.id}</div></> },
           { header: 'Ledger entry', cell: (m) => <><div>{m.candidate.je.date} · {m.candidate.je.memo}</div><button className="link mono small" onClick={() => setJe(m.candidate.je.id)}>{m.candidate.je.id}</button></> },
           { header: 'Amount', num: true, cell: (m) => <Money v={m.txn.amount} color /> },
           { header: 'Why', cell: (m) => <><Confidence v={m.confidence} /><ul className="plain small muted">{m.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul></> },
-          { header: '', cell: (m) => <div className="row"><button className="btn sm primary" onClick={() => act((d, a) => { acceptMatch(d, a, m.txn.id, m.candidate.line.id); log(d, m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'accepted'); }, 'Matched')}>Accept</button>
-            <button className="btn sm" onClick={() => { setDismissed([...dismissed, m.txn.id + m.candidate.line.id]); act((d) => { log(d, m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'rejected'); }); }}>Reject</button></div> },
+          { header: '', cell: (m) => <div className="row"><button className="btn sm primary" onClick={() => run('bank.acceptMatch', { txnId: m.txn.id, lineId: m.candidate.line.id }, 'Matched').then((r) => { if (r !== undefined) log(m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'accepted'); })}>Accept</button>
+            <button className="btn sm" onClick={() => { setDismissed([...dismissed, m.txn.id + m.candidate.line.id]); log(m.txn.id, `Match to ${m.candidate.je.id}`, m.confidence, 'rejected'); }}>Reject</button></div> },
         ]} />
       </Card>
       <Card title={`Bank items without a suggestion (${noSuggestion.length})`} right={<span className="muted small">Match by hand, or post the missing entry (fees, interest)</span>}>
         <Table rows={noSuggestion} rowKey={(t) => t.id} empty="None." cols={[{ header: 'Date', cell: (t) => t.date }, { header: 'Description', cell: (t) => t.description }, { header: 'Amount', num: true, cell: (t) => <Money v={t.amount} color /> },
-          { header: 'Match to ledger line', cell: (t) => { const opts = sum.outstanding.filter((l) => l.signed === t.amount); return opts.length ? <div className="row"><select value={manual[t.id] ?? ''} onChange={(e) => setManual({ ...manual, [t.id]: e.target.value })}><option value="">Select…</option>{opts.map((l) => <option key={l.line.id} value={l.line.id}>{l.je.date} {l.je.memo.slice(0, 40)}</option>)}</select><button className="btn sm" disabled={!manual[t.id]} onClick={() => act((d, a) => acceptMatch(d, a, t.id, manual[t.id]), 'Matched')}>Match</button></div> : <span className="muted small">No uncleared ledger line for this amount</span>; } },
-          { header: 'Or post as', cell: (t) => <div className="row"><select value={cat[t.id] ?? '6700'} onChange={(e) => setCat({ ...cat, [t.id]: e.target.value })}>{expense.map((a) => <option key={a.id} value={a.number}>{a.number} {a.name}</option>)}</select><button className="btn sm" onClick={() => act((d, a) => categorizeTxn(d, a, t.id, cat[t.id] ?? '6700', t.description.replace(/\s*\[SIMULATED.*\]/, '')), 'Entry posted and matched')}>Post and match</button></div> }]} />
+          { header: 'Match to ledger line', cell: (t) => { const opts = sum.outstanding.filter((l) => l.signed === t.amount); return opts.length ? <div className="row"><select value={manual[t.id] ?? ''} onChange={(e) => setManual({ ...manual, [t.id]: e.target.value })}><option value="">Select…</option>{opts.map((l) => <option key={l.line.id} value={l.line.id}>{l.je.date} {l.je.memo.slice(0, 40)}</option>)}</select><button className="btn sm" disabled={!manual[t.id]} onClick={() => run('bank.acceptMatch', { txnId: t.id, lineId: manual[t.id] }, 'Matched')}>Match</button></div> : <span className="muted small">No uncleared ledger line for this amount</span>; } },
+          { header: 'Or post as', cell: (t) => <div className="row"><select value={cat[t.id] ?? '6700'} onChange={(e) => setCat({ ...cat, [t.id]: e.target.value })}>{expense.map((a) => <option key={a.id} value={a.number}>{a.number} {a.name}</option>)}</select><button className="btn sm" onClick={() => run('bank.categorize', { txnId: t.id, accountNumber: cat[t.id] ?? '6700', memo: t.description.replace(/\s*\[SIMULATED.*\]/, '') }, 'Entry posted and matched')}>Post and match</button></div> }]} />
       </Card>
       <Card title={`Uncleared ledger items (${sum.outstanding.length})`} right={<span className="muted small">Outstanding checks and deposits in transit</span>}>
         <Table rows={sum.outstanding} rowKey={(l) => l.line.id} onRow={(l) => setJe(l.je.id)} empty="Every ledger cash line has cleared the bank." cols={[{ header: 'Date', cell: (l) => l.je.date }, { header: 'Entry', cell: (l) => <span className="mono">{l.je.id}</span> }, { header: 'Memo', cell: (l) => l.je.memo }, { header: 'Amount', num: true, cell: (l) => <Money v={l.signed} color />, foot: <Money v={sum.outstandingTotal} /> }]} />
@@ -113,7 +111,7 @@ export function Reconciliation() {
       <Card title="Recently matched">
         <Table rows={matched} rowKey={(t) => t.id} empty="No matches yet." cols={[{ header: 'Bank date', cell: (t) => t.date }, { header: 'Description', cell: (t) => t.description }, { header: 'Amount', num: true, cell: (t) => <Money v={t.amount} color /> },
           { header: 'Ledger entry', cell: (t) => { const l = lines.find((x) => x.line.id === t.matchedLineId); return l ? <button className="link mono" onClick={() => setJe(l.je.id)}>{l.je.id}</button> : ''; } },
-          { header: 'Matched by', cell: (t) => s.users.find((u) => u.id === t.matchedBy)?.name }, { header: '', cell: (t) => <button className="btn sm" disabled={!me.roles.includes('controller') && !me.roles.includes('admin')} title="Controller only" onClick={() => act((d, a) => unmatch(d, a, t.id), 'Match removed')}>Unmatch</button> }]} />
+          { header: 'Matched by', cell: (t) => s.users.find((u) => u.id === t.matchedBy)?.name }, { header: '', cell: (t) => <button className="btn sm" disabled={!me.roles.includes('controller') && !me.roles.includes('admin')} title="Controller only" onClick={() => run('bank.unmatch', { txnId: t.id }, 'Match removed')}>Unmatch</button> }]} />
       </Card>
       {je && <JeView id={je} onClose={() => setJe(null)} />}
     </div>

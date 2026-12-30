@@ -1,10 +1,13 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { seedState } from '../domain/seed';
-import { LocalStorageAdapter, Store } from '../domain/store';
+import { LocalAppStore } from '../data/appStore';
+import { remoteConfig } from '../data/supabase';
 import { App } from './App';
+import { RemoteGate } from './RemoteGate';
 import './styles.css';
 
-const adapter = new LocalStorageAdapter();
-const store = new Store(adapter.load() ?? seedState(), adapter);
-createRoot(document.getElementById('root')!).render(<StrictMode><App store={store} /></StrictMode>);
+// Demo mode unless the build was explicitly configured for the database (see .env.example).
+const cfg = remoteConfig();
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>{cfg ? <RemoteGate cfg={cfg} /> : <App store={new LocalAppStore()} />}</StrictMode>,
+);

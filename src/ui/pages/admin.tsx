@@ -1,18 +1,17 @@
 import { useState } from 'react';
-import { createEntity, setApprovalTiers, updateUserAccess } from '../../domain/admin';
 import { canAccess, verifyAuditChain } from '../../domain/core';
 import { roleBalance } from '../../domain/ledger';
 import { fmt, toCents } from '../../domain/money';
-import { seedState } from '../../domain/seed';
 import type { ApprovalTier, EntityKind, Role } from '../../domain/types';
 import { Badge, Card, CopyCsv, Field, Money, PageHead, Status, Table, Tabs } from '../components';
 import { useCtx } from '../ctx';
 import { ALL_NAV } from '../nav';
 
 const ROLES: Role[] = ['accounting', 'pm', 'controller', 'executive', 'admin'];
+const access = (e: string[] | 'all') => (e === 'all' ? { all: true } : { ids: e });
 
 export function AdminEntities() {
-  const { s, me, act, setScopeKey, asOf } = useCtx();
+  const { s, me, run, setScopeKey, asOf } = useCtx();
   const [f, setF] = useState({ name: '', kind: 'spe' as EntityKind, description: '' });
   return (
     <div className="grid">
@@ -26,23 +25,23 @@ export function AdminEntities() {
         <Field label="Legal name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Example Yard SPE" /></Field>
         <Field label="Type"><select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as EntityKind })}><option value="spe">Single-purpose entity</option><option value="parent">Parent / holding</option><option value="development">Development company</option><option value="management">Management company</option><option value="investment">Investment vehicle / JV</option></select></Field>
         <Field label="Description"><input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { const e = act((d, a) => createEntity(d, a, f), 'Entity created with its own chart of accounts'); if (e) { setF({ ...f, name: '', description: '' }); setScopeKey(e.id); } }}>Create entity</button></div>
+        <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { run<{ id: string }>('entity.create', f, 'Entity created with its own chart of accounts').then((e) => { if (e) { setF({ ...f, name: '', description: '' }); setScopeKey(e.id); } }); }}>Create entity</button></div>
       </div><p className="muted small" style={{ marginBottom: 0 }}>Requires controller or executive. Users with a restricted entity list do not gain access automatically. Recording ownership percentages for new entities is planned.</p></Card>
     </div>
   );
 }
 
 export function AdminUsers() {
-  const { s, me, act } = useCtx();
+  const { s, me, run } = useCtx();
   const isAdmin = me.roles.includes('admin');
   return (
     <div className="grid">
       <PageHead title="Users and Permissions" sub="Roles decide what a person may do; the entity list decides where. Both are checked inside the accounting engine on every operation, not just hidden in the interface." />
       <div className="note warn"><strong>Sign-in is simulated.</strong> There is no authentication in this build: the “Signed in as” menu in the top bar switches between demo users so you can exercise separation of duties. Real authentication (Supabase Auth with MFA) is the first step of connecting a database.</div>
       <Card><Table rows={s.users} cols={[{ header: 'User', cell: (u) => <><strong>{u.name}</strong>{u.id === me.id && <> <Badge tone="ok">you</Badge></>}<div className="muted small">{u.title}</div></> },
-        { header: 'Roles', cell: (u) => <div className="row">{ROLES.map((r) => <label key={r} className="row small"><input type="checkbox" disabled={!isAdmin} checked={u.roles.includes(r)} onChange={(e) => act((d, a) => updateUserAccess(d, a, u.id, e.target.checked ? [...u.roles, r] : u.roles.filter((x) => x !== r), u.entityIds), 'Roles updated')} />{r}</label>)}</div> },
-        { header: 'Entity access', cell: (u) => <div className="row"><label className="row small"><input type="checkbox" disabled={!isAdmin} checked={u.entityIds === 'all'} onChange={(e) => act((d, a) => updateUserAccess(d, a, u.id, u.roles, e.target.checked ? 'all' : d.entities.map((x) => x.id)), 'Access updated')} />All entities</label>
-          {u.entityIds !== 'all' && s.entities.map((e) => <label key={e.id} className="row small"><input type="checkbox" disabled={!isAdmin} checked={(u.entityIds as string[]).includes(e.id)} onChange={(ev) => act((d, a) => updateUserAccess(d, a, u.id, u.roles, ev.target.checked ? [...(u.entityIds as string[]), e.id] : (u.entityIds as string[]).filter((x) => x !== e.id)), 'Access updated')} />{e.name}</label>)}</div> }]} />
+        { header: 'Roles', cell: (u) => <div className="row">{ROLES.map((r) => <label key={r} className="row small"><input type="checkbox" disabled={!isAdmin} checked={u.roles.includes(r)} onChange={(e) => run('user.updateAccess', { userId: u.id, roles: e.target.checked ? [...u.roles, r] : u.roles.filter((x) => x !== r), entityIds: access(u.entityIds) }, 'Roles updated')} />{r}</label>)}</div> },
+        { header: 'Entity access', cell: (u) => <div className="row"><label className="row small"><input type="checkbox" disabled={!isAdmin} checked={u.entityIds === 'all'} onChange={(e) => run('user.updateAccess', { userId: u.id, roles: u.roles, entityIds: access(e.target.checked ? 'all' : s.entities.map((x) => x.id)) }, 'Access updated')} />All entities</label>
+          {u.entityIds !== 'all' && s.entities.map((e) => <label key={e.id} className="row small"><input type="checkbox" disabled={!isAdmin} checked={(u.entityIds as string[]).includes(e.id)} onChange={(ev) => run('user.updateAccess', { userId: u.id, roles: u.roles, entityIds: access(ev.target.checked ? [...(u.entityIds as string[]), e.id] : (u.entityIds as string[]).filter((x) => x !== e.id)) }, 'Access updated')} />{e.name}</label>)}</div> }]} />
         {!isAdmin && <p className="muted small" style={{ padding: '0 14px 10px' }}>Only an administrator can change roles and access. Switch to Sam Ito to edit.</p>}</Card>
       <Card title="What each role can do" pad><ul className="plain">
         <li><strong>accounting</strong> — enter and submit bills, approve bills in the lowest tier, record payments and receipts, create invoices, post manual journal entries, reconcile.</li>
@@ -56,9 +55,9 @@ export function AdminUsers() {
 }
 
 export function AdminWorkflows() {
-  const { s, act, toast } = useCtx();
+  const { s, run, toast } = useCtx();
   const [tiers, setTiers] = useState(s.approvalTiers.map((t) => ({ upTo: t.upTo === null ? '' : (t.upTo / 100).toFixed(2), roles: t.roles, label: t.label })));
-  const save = () => { let parsed: ApprovalTier[]; try { parsed = tiers.map((t, i) => ({ upTo: i === tiers.length - 1 ? null : toCents(t.upTo), roles: t.roles, label: t.label })); } catch { return toast('Each limit must be a valid dollar amount', 'error'); } act((d, a) => setApprovalTiers(d, a, parsed), 'Approval tiers saved — applies to bills submitted from now on'); };
+  const save = () => { let parsed: ApprovalTier[]; try { parsed = tiers.map((t, i) => ({ upTo: i === tiers.length - 1 ? null : toCents(t.upTo), roles: t.roles, label: t.label })); } catch { return toast('Each limit must be a valid dollar amount', 'error'); } run('workflow.setTiers', { tiers: parsed }, 'Approval tiers saved — applies to bills submitted from now on'); };
   return (
     <div className="grid">
       <PageHead title="Approval Workflows" sub="Vendor bills are routed by amount. Every role listed on a tier must approve, each from a different person, before the bill posts to the ledger." />
@@ -153,9 +152,9 @@ export function AdminSettings() {
       </Card>
       <Card title="Known limitations" pad><ul className="plain">{LIMITS.map((l) => <li key={l}>{l}</li>)}</ul></Card>
       <Card title="Data" pad>
-        <dl className="kv"><dt>Storage</dt><dd>{store.storageLabel}</dd><dt>Size</dt><dd>{(JSON.stringify(s).length / 1024).toFixed(0)} KB · {s.journal.length} journal entries · {s.bills.length} bills · {s.audit.length} audit events</dd><dt>Company</dt><dd>Fictional demonstration group (8 entities)</dd></dl>
+        <dl className="kv"><dt>Storage</dt><dd>{store.label}</dd><dt>Size</dt><dd>{(JSON.stringify(s).length / 1024).toFixed(0)} KB · {s.journal.length} journal entries · {s.bills.length} bills · {s.audit.length} audit events</dd><dt>Company</dt><dd>Fictional demonstration group (8 entities)</dd></dl>
         <div className="row" style={{ marginTop: 10 }}>
-          {!confirm ? <button className="btn danger" onClick={() => setConfirm(true)}>Reset demo data…</button> : <><span>This discards everything you entered in this browser and restores the original demo company.</span><button className="btn danger" onClick={() => { store.replace(seedState()); setConfirm(false); toast('Demo data restored'); }}>Yes, reset</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
+          {!confirm ? <button className="btn danger" onClick={() => setConfirm(true)}>Reset demo data…</button> : <><span>This discards everything you entered in this browser and restores the original demo company.</span><button className="btn danger" onClick={() => { store.resetDemo?.(); setConfirm(false); toast('Demo data restored'); }}>Yes, reset</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
           <button className="btn" onClick={() => navigator.clipboard.writeText(JSON.stringify(s)).then(() => toast('Full data set copied as JSON'), () => toast('Clipboard is not available', 'error'))}>Copy all data as JSON</button>
         </div>
       </Card>

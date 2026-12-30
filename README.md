@@ -16,7 +16,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 66 tests: accounting engine (42) + server and database (24)
+npm test           # 74 tests: accounting engine (42), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -59,8 +59,8 @@ Never put a server-only key in a `VITE_` variable: Vite inlines those into the b
 
 ## Server build (written and tested locally; not yet deployed)
 
-The browser demo above is unchanged. Alongside it, the `server-build` branch adds the database and the server-side write
-path. Everything in this section runs today against a local Postgres engine in the tests; **nothing has been applied to a
+The browser demo above still works exactly as before and is the default. Alongside it, the `server-build` branch adds
+the database, the server-side write path, and a database mode for the app. Everything in this section runs today against a local Postgres engine in the tests; **nothing has been applied to a
 hosted Supabase project yet.**
 
 - `db/migrations/0001_core_ledger.sql` — organizations (tenants), users, entities, per-entity chart of accounts, journal
@@ -70,13 +70,31 @@ hosted Supabase project yet.**
   properties, approval tiers, AI recommendation log.
 - `db/migrations/0003_row_level_security.sql` — read-only access for signed-in users, limited to their organization and
   their entity list. No write policies exist and write privileges are revoked, so the browser cannot change any table.
-- `server/commands.ts` — the closed list of 35 operations the server accepts (for example `bill.approve`), each mapped to
-  one engine function with input shape checks.
 - `server/execute.ts` — runs one command for one signed-in person in one transaction: lock the organization, identify
   the caller from their auth id, load state, run the engine, write only what changed, roll back on any refusal.
 - `server/repository.ts` — maps engine state to rows and back.
 - `supabase/functions/command/index.ts` — the Edge Function wrapper (verifies the JWT, calls `executeCommand`).
   **Written but never run**: it needs a Supabase project.
+- `db/migrations/0004_snapshot.sql` — `app_snapshot()`: one call that returns every row the signed-in person may read.
+- `src/commands.ts` — the closed list of 35 operations (shared by the browser demo and the server).
+- `src/data/` — `AppStore`, the single interface every screen uses. `LocalAppStore` runs commands in the browser (demo);
+  `RemoteAppStore` sends them to the server and reloads the snapshot. `supabase.ts` is the Supabase glue and
+  `src/ui/RemoteGate.tsx` the sign-in screen (email + password, authenticator code if enrolled) — **both written but
+  never run**, for the same reason.
+
+### Two modes, one flag
+
+| | Demo mode (default) | Database mode |
+| --- | --- | --- |
+| Turn on | nothing to set | `VITE_DATA_MODE=supabase` plus the URL and anon key (see `.env.example`) |
+| Sign-in | user switcher (simulated) | Supabase Auth |
+| Writes | engine runs in the browser | Edge Function → engine → Postgres, one transaction per command |
+| Reads | local storage | `app_snapshot()` under row-level security |
+| Other people's changes | n/a | appear after your next action or a page reload (no live push yet) |
+
+`tests/remote.test.ts` (8 tests) drives the browser-side store against that same local database as different people:
+a full-access user sees exactly what the server holds, a restricted user receives only their entities, refusals change
+nothing, and the demo store accepts the identical commands.
 
 `tests/server.test.ts` (24 tests) applies the migrations, loads the demo company through the engine, and proves — as
 five different signed-in users and two tenants — approvals, entity isolation, row-level security, the no-direct-writes
@@ -93,8 +111,10 @@ supabase functions deploy command
 supabase secrets set APP_ORIGIN=https://<your-app-host>
 ```
 
-Then: create users in Supabase Auth and link each to an `app_users` row (`auth_user_id`); load the demo organization or
-create a real one; switch the UI from local storage to the database (steps 3, 5 and 6 of the server build — not done yet).
+Then: create users in Supabase Auth and link each to an `app_users` row (`auth_user_id`); load the demo organization
+(`loadDemoOrganization` in `server/execute.ts`) or create a real one; build the app with `VITE_DATA_MODE=supabase`.
+Before trusting it: sign in as two different users and confirm each sees only their entities, and that a direct table
+write from the browser console is refused.
 Use a dedicated project: the table names (`accounts`, `projects`, `journal_entries` …) collide with other apps.
 
 ## Deploy
@@ -116,9 +136,11 @@ src/domain/   accounting engine and business rules (no UI, no framework)
   seed.ts       fictional company, built by running transactions through the engine
 src/ai/       recommendation + Q&A engines behind a provider interface (rules engine today)
 src/ui/       React application (pages/, components.tsx, nav.ts drives navigation and the checklist)
-server/       command list, transactional executor, state <-> rows mapping (framework-free; tested on PGlite)
+src/commands.ts  the 35 named operations
+src/data/     AppStore (demo + database implementations), row mapping, Supabase glue
+server/       transactional executor and persistence (framework-free; tested on PGlite)
 supabase/     Edge Function wrapper (not yet deployed)
 db/migrations Postgres schema and row-level security
-tests/        engine.test.ts (42 tests), server.test.ts (24 tests)
+tests/        engine.test.ts (42), server.test.ts (24), remote.test.ts (8)
 docs/         ARCHITECTURE.md
 ```

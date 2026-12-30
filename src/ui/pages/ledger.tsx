@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { intercompanyBalances, intercompanyTransfer } from '../../domain/banking';
-import { accountBalance, closePeriod, createAccount, flatLines, postManualEntry, reopenPeriod, reverseEntry, setAccountActive, trialBalance } from '../../domain/ledger';
+import { intercompanyBalances } from '../../domain/banking';
+import { accountBalance, flatLines, trialBalance } from '../../domain/ledger';
 import { controlChecks } from '../../domain/metrics';
 import { fmt, toCents } from '../../domain/money';
 import type { AccountType, ID, JournalEntry } from '../../domain/types';
@@ -8,7 +8,7 @@ import { Badge, Card, CopyCsv, Field, Modal, Money, PageHead, Table } from '../c
 import { useCtx } from '../ctx';
 
 export function JeView({ id, onClose }: { id: ID; onClose: () => void }) {
-  const { s, act, go, asOf, me } = useCtx();
+  const { s, run, go, asOf, me } = useCtx();
   const je = s.journal.find((j) => j.id === id);
   const [reason, setReason] = useState('');
   if (!je) return null;
@@ -34,7 +34,7 @@ export function JeView({ id, onClose }: { id: ID; onClose: () => void }) {
       ]} />
       <p className="note">Posted entries cannot be edited or deleted. {canReverse ? 'To correct this entry, post a reversal (controller role) and then a new entry.' : src.type === 'manual' || src.type === 'opening' ? 'This entry is part of a reversal pair.' : `This entry was created by the ${src.type.replace('_', ' ')} workflow and must be corrected from there so the sub-ledger stays in step.`}</p>
       {canReverse && <div className="row"><input style={{ flex: 1 }} placeholder="Reason for reversal (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
-        <button className="btn danger" disabled={!reason.trim()} onClick={() => { const r = act((d, a) => reverseEntry(d, a, je.id, asOf, reason), 'Reversing entry posted'); if (r) go('journal', { je: r.id }); }}>Post reversal dated {asOf}</button>
+        <button className="btn danger" disabled={!reason.trim()} onClick={() => { run<{ id: string }>('journal.reverse', { jeId: je.id, date: asOf, reason }, 'Reversing entry posted').then((r) => { if (r) go('journal', { je: r.id }); }); }}>Post reversal dated {asOf}</button>
         {!me.roles.includes('controller') && !me.roles.includes('admin') && <span className="muted small">Requires controller</span>}</div>}
     </Modal>
   );
@@ -82,7 +82,7 @@ export function GeneralLedger() {
 }
 
 export function ChartOfAccounts() {
-  const { s, scope, act, go } = useCtx();
+  const { s, scope, run, go } = useCtx();
   const [entityId, setEntityId] = useState(scope[0]); const [f, setF] = useState({ number: '', name: '', type: 'expense' as AccountType });
   const eid = scope.includes(entityId) ? entityId : scope[0];
   const rows = s.accounts.filter((a) => a.entityId === eid).sort((a, b) => a.number.localeCompare(b.number));
@@ -96,7 +96,7 @@ export function ChartOfAccounts() {
           <Field label="Number (4 digits)"><input value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} placeholder="6150" /></Field>
           <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Snow Removal" /></Field>
           <Field label="Type"><select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value as AccountType })}>{['asset', 'liability', 'equity', 'revenue', 'expense'].map((t) => <option key={t}>{t}</option>)}</select></Field>
-          <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { if (act((d, a) => createAccount(d, a, { entityId: eid, ...f }), 'Account added')) setF({ number: '', name: '', type: 'expense' }); }}>Add account</button></div>
+          <div className="field"><span>&nbsp;</span><button className="btn primary" onClick={() => { run('account.create', { entityId: eid, ...f }, 'Account added').then((r) => { if (r !== undefined) setF({ number: '', name: '', type: 'expense' }); }); }}>Add account</button></div>
         </div>
       </Card>
       <Card>
@@ -104,7 +104,7 @@ export function ChartOfAccounts() {
           { header: 'Number', cell: (a) => <span className="mono">{a.number}</span> }, { header: 'Name', cell: (a) => a.name }, { header: 'Type', cell: (a) => a.type },
           { header: 'Control role', cell: (a) => (a.role ? <Badge>{a.role.replace('_', ' ')}</Badge> : '') }, { header: 'Balance', num: true, cell: (a) => <Money v={accountBalance(s, a.id)} /> },
           { header: 'Status', cell: (a) => (a.active ? <Badge tone="ok">active</Badge> : <Badge>inactive</Badge>) },
-          { header: '', cell: (a) => <button className="btn sm" onClick={(e) => { e.stopPropagation(); act((d, u) => setAccountActive(d, u, a.id, !a.active)); }}>{a.active ? 'Deactivate' : 'Activate'}</button> },
+          { header: '', cell: (a) => <button className="btn sm" onClick={(e) => { e.stopPropagation(); run('account.setActive', { id: a.id, active: !a.active }); }}>{a.active ? 'Deactivate' : 'Activate'}</button> },
         ]} />
       </Card>
     </div>
@@ -113,7 +113,7 @@ export function ChartOfAccounts() {
 
 interface DraftLine { accountNumber: string; debit: string; credit: string; memo: string }
 export function JournalEntries() {
-  const { s, scope, params, act, asOf, toast } = useCtx();
+  const { s, scope, params, run, asOf, toast } = useCtx();
   const [open, setOpen] = useState<ID | null>((params.je as ID) ?? null);
   const [q, setQ] = useState(''); const [src, setSrc] = useState('all'); const [creating, setCreating] = useState<'je' | 'ic' | null>(null);
   const rows = useMemo(() => s.journal.filter((j) => scope.includes(j.entityId) && (src === 'all' || j.source.type === src) && (!q || (j.id + j.memo).toLowerCase().includes(q.toLowerCase())))
@@ -144,7 +144,7 @@ export function JournalEntries() {
 }
 
 function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: ID) => void }) {
-    const { s, scope, act, asOf, toast } = useCtx();
+    const { s, scope, run, asOf, toast } = useCtx();
     const [entityId, setEntityId] = useState(scope[0]); const [date, setDate] = useState(asOf); const [memo, setMemo] = useState(''); const [kind, setKind] = useState<'standard' | 'adjusting'>('standard');
     const [lines, setLines] = useState<DraftLine[]>([{ accountNumber: '6600', debit: '', credit: '', memo: '' }, { accountNumber: '1000', debit: '', credit: '', memo: '' }]);
     const parse = (v: string) => { try { return v.trim() ? toCents(v) : 0; } catch { return NaN; } };
@@ -153,8 +153,7 @@ function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: I
     const set = (i: number, p: Partial<DraftLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
     const post = () => {
       if (Number.isNaN(dr) || Number.isNaN(cr)) return toast('One of the amounts is not a valid dollar amount', 'error');
-      const je = act((d, a) => postManualEntry(d, a, { entityId, date, memo, kind, lines: lines.filter((l) => l.debit.trim() || l.credit.trim()).map((l) => ({ accountNumber: l.accountNumber, debit: parse(l.debit), credit: parse(l.credit), memo: l.memo || undefined })) }), 'Journal entry posted');
-      if (je) onPosted(je.id);
+      run<{ id: string }>('journal.postManual', { entityId, date, memo, kind, lines: lines.filter((l) => l.debit.trim() || l.credit.trim()).map((l) => ({ accountNumber: l.accountNumber, debit: parse(l.debit), credit: parse(l.credit), memo: l.memo || undefined })) }, 'Journal entry posted').then((je) => { if (je) onPosted(je.id); });
     };
     return (
       <Modal wide title="New journal entry" onClose={onClose} foot={<><span className={dr === cr && dr > 0 ? 'pos' : 'neg'} style={{ marginRight: 'auto' }}>Debits {fmt(dr || 0)} · Credits {fmt(cr || 0)} · {dr === cr ? 'in balance' : `out of balance by ${fmt(Math.abs(dr - cr) || 0)}`}</span><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={post}>Post entry</button></>}>
@@ -178,12 +177,12 @@ function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: I
     );
   }
 function IcTransfer({ onClose }: { onClose: () => void }) {
-    const { s, scope, act, asOf, toast } = useCtx();
+    const { s, scope, run, asOf, toast } = useCtx();
     const [f, setF] = useState({ fromEntityId: scope[0], toEntityId: scope[1] ?? scope[0], amount: '', date: asOf, memo: '' });
     return (
       <Modal title="Intercompany transfer" onClose={onClose} foot={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => {
         let amount = 0; try { amount = toCents(f.amount); } catch { return toast('Enter a valid amount', 'error'); }
-        if (act((d, a) => intercompanyTransfer(d, a, { ...f, amount }), 'Posted to both entities')) onClose(); }}>Post both entries</button></>}>
+        run('intercompany.transfer', { ...f, amount }, 'Posted to both entities').then((r) => { if (r !== undefined) onClose(); }); }}>Post both entries</button></>}>
         <p className="muted" style={{ margin: 0 }}>Moves cash between two legal entities as an intercompany advance. One balanced entry is posted in each entity's ledger (Due from / Due to); if either fails, neither is kept.</p>
         <div className="form-grid">
           <Field label="From entity (lender)"><select value={f.fromEntityId} onChange={(e) => setF({ ...f, fromEntityId: e.target.value })}>{scope.map((id) => <option key={id} value={id}>{s.entities.find((e) => e.id === id)?.name}</option>)}</select></Field>
@@ -197,19 +196,19 @@ function IcTransfer({ onClose }: { onClose: () => void }) {
   }
 
 export function MonthEndClose() {
-  const { s, scope, act, asOf } = useCtx();
+  const { s, scope, run, asOf, toast } = useCtx();
   const [through, setThrough] = useState(asOf.slice(0, 7));
   const checks = controlChecks(s, scope), ic = intercompanyBalances(s).filter((p) => scope.includes(p.a) || scope.includes(p.b));
   const ent = (id: string) => s.entities.find((e) => e.id === id)?.name;
   return (
     <div className="grid">
       <PageHead title="Month-End Close" sub="Lock periods and confirm the sub-ledgers tie to the general ledger before you do. Posting into a closed period is refused by the engine." />
-      <Card title="Period status by entity" right={<><input type="month" value={through} onChange={(e) => setThrough(e.target.value)} aria-label="Close through" /><button className="btn primary" onClick={() => act((d, a) => { for (const id of scope) closePeriod(d, a, id, through); }, `Closed through ${through} for ${scope.length} entities`)}>Close all in scope through {through}</button></>}>
+      <Card title="Period status by entity" right={<><input type="month" value={through} onChange={(e) => setThrough(e.target.value)} aria-label="Close through" /><button className="btn primary" onClick={async () => { for (const id of scope) if ((await run('period.close', { entityId: id, through })) === undefined) return; toast(`Closed through ${through} for ${scope.length} entities`); }}>Close all in scope through {through}</button></>}>
         <Table rows={scope} cols={[
           { header: 'Entity', cell: (id) => ent(id) }, { header: 'Closed through', cell: (id) => (s.closedThrough[id] ? <Badge tone="ok">{s.closedThrough[id]}</Badge> : <Badge>nothing closed</Badge>) },
           { header: 'Trial balance', cell: (id) => { const tb = trialBalance(s, [id]); return tb.balanced ? <Badge tone="ok">in balance · {fmt(tb.totalDebit, { cents: false })}</Badge> : <Badge tone="bad">out of balance</Badge>; } },
-          { header: '', cell: (id) => <div className="row"><button className="btn sm" onClick={() => act((d, a) => closePeriod(d, a, id, through), `Closed through ${through}`)}>Close through {through}</button>
-            <button className="btn sm" onClick={() => act((d, a) => { const [y, m] = (d.closedThrough[id] ?? through).split('-').map(Number); const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); reopenPeriod(d, a, id, prev); }, 'Reopened one month')}>Reopen last month</button></div> },
+          { header: '', cell: (id) => <div className="row"><button className="btn sm" onClick={() => run('period.close', { entityId: id, through }, `Closed through ${through}`)}>Close through {through}</button>
+            <button className="btn sm" onClick={() => { const [y, m] = (s.closedThrough[id] ?? through).split('-').map(Number); const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); run('period.reopen', { entityId: id, through: prev }, 'Reopened one month'); }}>Reopen last month</button></div> },
         ]} />
         <p className="muted small" style={{ padding: '0 14px 10px' }}>Closing requires the controller role. Reopening requires the executive role.</p>
       </Card>

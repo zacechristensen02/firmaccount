@@ -4,10 +4,10 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ UI (src/ui)            React pages; calls ctx.act(fn)         │
+│ UI (src/ui)            React pages; call ctx.run(name, input) │
 ├──────────────────────────────────────────────────────────────┤
-│ Application services   Store.transact(): one atomic unit of   │
-│ (src/domain/store.ts)  work, then persist, then notify        │
+│ AppStore (src/data)    demo: engine in the browser            │
+│ + commands.ts          database: server function, then reload │
 ├──────────────────────────────────────────────────────────────┤
 │ Domain modules         ap · ar · banking · projects · admin   │
 │ (src/domain/*.ts)      permission checks + business rules     │
@@ -27,11 +27,12 @@
 ```
 
 The domain and AI layers import nothing from React or the browser, so they run unchanged in a Node or Deno server
-function. That is the intended migration path: the UI stops calling `store.transact` and calls an API that runs the same
-functions against Postgres inside a database transaction.
+function. That migration is now in place: screens call named commands, and the store decides whether they run in the browser or
+on the server inside a database transaction.
 
-The server layer now exists (`server/`): a closed command list, a transactional executor, and a state-to-rows mapping,
-tested on a local Postgres. It is not deployed, and the UI does not call it yet.
+The server layer now exists (`server/`, `src/commands.ts`): a closed command list, a transactional executor, and a state-to-rows mapping,
+tested on a local Postgres. It is not deployed. The UI reaches it through `RemoteAppStore` when built with
+`VITE_DATA_MODE=supabase`; otherwise `LocalAppStore` runs the same commands in the browser.
 
 Not built yet: integration services, background workers, object storage.
 
@@ -121,7 +122,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 ```
 
 - The client sends a command name and input. It never sends a user id, an organization id, or a row to write.
-- Commands are a fixed list (`server/commands.ts`). Unknown names and unexpected input fields are rejected.
+- Commands are a fixed list (`src/commands.ts`), shared with demo mode so both paths accept exactly the same operations. Unknown names and unexpected input fields are rejected.
 - Journal entries are inserted as drafts, then flipped to posted in a separate statement so the database trigger
   re-checks balance, line count and period lock independently of the engine.
 - Journal entries and audit events are append-only in the mapping as well as in the database.
@@ -143,8 +144,8 @@ row-level security with write privileges revoked.
 ## Roadmap
 
 1. **Server build (finishes Phase 1 properly):** schema, command layer and tests are done locally. Remaining: apply to
-   Supabase and deploy the function; Supabase Auth with MFA; switch the UI to commands + database reads; document
-   storage for invoice files.
+   Supabase and deploy the function; verify sign-in and row-level security on the real project; an admin screen for
+   linking sign-ins to users; live updates; document storage for invoice files.
 2. **Phase 2:** construction draws (eligibility, draw packages, lender templates), lien waivers, retainage release,
    forecast overrides, PO matching.
 3. **Phase 3:** fixed assets and depreciation, CIP capitalization and transfers, capitalized interest, recurring and

@@ -10,7 +10,7 @@
 import { seedState } from '../src/domain/seed';
 import { emptyState } from '../src/domain/store';
 import { DomainError } from '../src/domain/types';
-import { runCommand } from './commands';
+import { runCommand } from '../src/commands';
 import { loadState, persistChanges, type Db, type Tx } from './repository';
 
 export interface Session { authUserId: string }

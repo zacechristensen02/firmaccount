@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { SAMPLE_QUESTIONS, type Answer } from '../../ai/assistant';
 import { AI_GUARDRAILS, rulesProvider } from '../../ai/provider';
-import { nextId } from '../../domain/core';
 import { Badge, Card, PageHead } from '../components';
 import { useCtx } from '../ctx';
 
@@ -9,13 +8,13 @@ import { useCtx } from '../ctx';
 let history: { q: string; a: Answer }[] = [];
 
 export function Assistant() {
-  const { s, me, scope, scopeLabel, asOf, go, act } = useCtx();
+  const { s, me, scope, scopeLabel, asOf, go, run } = useCtx();
   const [q, setQ] = useState(''); const [, bump] = useState(0);
   const send = (text: string) => {
     const question = text.trim(); if (!question) return;
     const a = rulesProvider.answer(s, me, question, scope, asOf);
     history = [...history, { q: question, a }]; setQ(''); bump((n) => n + 1);
-    act((d) => { d.aiLog.push({ id: nextId(d, 'AI'), at: new Date().toISOString(), agent: 'AI CFO (rules-v1)', subject: question.slice(0, 80), recommendation: a.headline.slice(0, 160), confidence: a.understood ? 1 : 0, outcome: 'info' }); });
+    run('ai.log', { agent: 'AI CFO (rules-v1)', subject: question.slice(0, 80), recommendation: a.headline.slice(0, 160), confidence: a.understood ? 1 : 0, outcome: 'info' });
   };
   return (
     <div className="grid">

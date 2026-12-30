@@ -23,7 +23,7 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 66 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 74 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, and 24 server
 and database tests (below).
@@ -34,9 +34,10 @@ and database tests (below).
 | --- | --- |
 | 1. Apply migrations to Supabase | **Not done** — no project available. Migrations apply cleanly to local Postgres. |
 | 2. Tables for every sub-ledger | **Done.** 32 tables, multi-tenant keys, entity-scoped foreign keys, integer cents. |
-| 3. Supabase Auth sign-in | **Not started.** The server already identifies callers by auth id; the sign-in screen and user linking UI are not built. |
+| 3. Supabase Auth sign-in | **Written, never run.** Sign-in screen with email + password and an authenticator-code step. No project to test against. Linking a sign-in to an application user is a manual database step; there is no admin screen for it. |
 | 4. Writes only through server functions | **Done and tested locally.** 35 commands, one transaction each, row-level security read-only, direct writes revoked. Edge Function wrapper written but never run. |
-| 5. Switch the app to the database | **Not started.** The UI still uses local storage. |
+| 4b. Reads | **Done and tested locally.** `app_snapshot()` returns what the caller may read in one call. |
+| 5. Switch the app to the database | **Done and tested locally.** Every screen now writes through named commands via one store interface. Demo mode is the default; `VITE_DATA_MODE=supabase` selects database mode. The Supabase network calls themselves are untested. |
 | 6. Demo company in the database | **Loader done and tested locally**; not run against Supabase. |
 | 7. Two-user tests against the database | **Done locally** (five users, two tenants) on PGlite. Not yet repeated on Supabase. |
 
@@ -102,6 +103,10 @@ all third-party integrations, PDF/Excel export, customizable dashboards, notific
 - In the browser demo all authorization runs in the browser, so nothing is protected from a user with developer tools.
   The server build enforces the same rules server-side and in the database, but it is not deployed and the UI does not
   use it yet.
+- Database mode has no live updates: another person's change appears after your next action or a reload.
+- "Close all in scope" and "Accept all ≥ 90%" now run one command per item, so a refusal part-way leaves the earlier
+  items done (each item is still atomic). Previously the whole batch was one unit.
+- AI recommendation logging is a separate command after the action it describes; if it fails the action still stands.
 - The server loads an organization's full data set for every command. Fine at this scale; must be narrowed before
   volumes grow.
 - Local storage is single-device and can be cleared by the browser. Do not enter real data.

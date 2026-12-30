@@ -1,15 +1,19 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { Store } from '../domain/store';
+import type { AppStore } from '../data/appStore';
 import type { ID, State, User } from '../domain/types';
 
 export interface Ctx {
-  store: Store; s: State; me: User;
+  store: AppStore; s: State; me: User;
   /** Entity ids currently in scope (selection ∩ the user's access). */
   scope: ID[]; scopeKey: string; setScopeKey(k: string): void; scopeLabel: string;
   asOf: string; page: string; params: Record<string, unknown>;
   go(page: string, params?: Record<string, unknown>): void;
-  /** Runs a domain operation atomically; shows the error and returns undefined if it is refused. */
-  act<T>(fn: (draft: State, actor: User) => T, okMessage?: string): T | undefined;
+  /**
+   * Runs one named command (see src/commands.ts) atomically, in the browser (demo mode) or on the server (database mode).
+   * Resolves to the command's result — null for commands that return nothing — or to undefined if it was refused,
+   * in which case the reason has already been shown to the user.
+   */
+  run<T = unknown>(name: string, input: unknown, okMessage?: string): Promise<T | undefined>;
   toast(msg: string, kind?: 'ok' | 'error'): void;
 }
 const C = createContext<Ctx | null>(null);
