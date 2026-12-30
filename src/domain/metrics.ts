@@ -2,7 +2,7 @@
 // nothing here is stored, cached or hardcoded, so the dashboard cannot drift from the books.
 import { registerTieOut, transferredOut } from './fixedAssets';
 import { reserveInterest } from './interest';
-import { openBalance } from './ap';
+import { openBalance, creditUnapplied } from './ap';
 import { invoiceOpen } from './ar';
 import { addDays, must } from './core';
 import { balanceSheet, balances, flatLines, incomeStatement, roleBalance } from './ledger';
@@ -111,7 +111,9 @@ export function cashByEntity(s: State, entityIds: ID[], asOf: ISODate): { entity
 /** Sub-ledger vs general-ledger control account checks. Each `difference` must be zero. */
 export function controlChecks(s: State, entityIds: ID[]): { label: string; subledger: Cents; ledger: Cents; difference: Cents }[] {
   const mine = <T extends { entityId: ID }>(xs: T[]) => xs.filter((x) => entityIds.includes(x.entityId));
-  const ap = mine(s.bills).reduce((a, b) => a + openBalance(b), 0), ret = mine(s.bills).reduce((a, b) => a + (b.jeId ? b.retainageHeld : 0), 0) - mine(s.retainageReleases).reduce((a, r) => a + (r.status === 'approved' ? r.amount : 0), 0);
+  const credits = mine(s.vendorCredits).filter((c) => c.status === 'approved');
+  const ap = mine(s.bills).reduce((a, b) => a + openBalance(b), 0) - credits.reduce((a, c) => a + creditUnapplied(c), 0);
+  const ret = mine(s.bills).reduce((a, b) => a + (b.jeId ? b.retainageHeld : 0), 0) - mine(s.retainageReleases).reduce((a, r) => a + (r.status === 'approved' ? r.amount : 0), 0) - credits.reduce((a, c) => a + c.retainageReduced, 0);
   const ar = mine(s.arInvoices).reduce((a, i) => a + invoiceOpen(i), 0), un = mine(s.receipts).reduce((a, r) => a + r.unapplied, 0);
   const row = (label: string, subledger: Cents, role: AccountRole) => { const ledger = roleBalance(s, entityIds, [role]); return { label, subledger, ledger, difference: subledger - ledger }; };
   const drawRows = s.loans.filter((l) => entityIds.includes(l.entityId) && (s.draws.some((d) => d.loanId === l.id && d.status === 'funded') || reserveInterest(s, l.id) > 0)).map((l) => {
@@ -120,7 +122,7 @@ export function controlChecks(s: State, entityIds: ID[]): { label: string; suble
   });
   // Cost placed in service has left Construction in Progress but stays in the project's cost report.
   const cipSub = s.projects.filter((p) => entityIds.includes(p.entityId)).reduce((a, p) => a + budgetReport(s, p.id).totals.actual - transferredOut(s, p.id), 0);
-  return [row('Open vendor bills vs A/P (2000)', ap, 'ap'), row('Retainage held, net of releases, vs Retainage Payable (2050)', ret, 'retainage'),
+  return [row('Open vendor bills, less unapplied vendor credits, vs A/P (2000)', ap, 'ap'), row('Retainage held, net of releases and back-charges, vs Retainage Payable (2050)', ret, 'retainage'),
     row('Open invoices vs A/R (1200)', ar, 'ar'), row('Unapplied receipts vs Unapplied Cash (2150)', un, 'unapplied_cash'),
     row('Project cost reports, less cost placed in service, vs Construction in Progress (1510)', cipSub, 'cip'), ...drawRows, ...registerTieOut(s, entityIds)];
 }

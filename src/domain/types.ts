@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -60,13 +60,33 @@ export interface Bill {
   scheduledFor?: ISODate; flags: string[]; note?: string; sourceText?: string;
   /** Set on the payable created when retainage is released: Dr Retainage Payable, Cr Accounts Payable. */
   kind?: 'retainage_release'; releaseId?: ID;
+  /** Vendor credits applied against this bill. Reduces what is still owed without a payment. */
+  credited?: Cents;
 }
 export interface Payment {
   id: ID; entityId: ID; billId: ID; date: ISODate; amount: Cents; method: 'ach' | 'check' | 'wire';
   reference: string; bankAccountId: ID; jeId: ID; createdBy: ID; simulated: true;
   /** True when the payer chose to pay although a required lien waiver was not on file. */
   waiverAcknowledged?: boolean;
+  /** Paid although a compliance rule set to "warn" was not met. */ complianceAcknowledged?: boolean;
+  /** A controller's reason for paying although a compliance rule set to "block" was not met. */ complianceOverride?: string;
+  /** Set together when the payment is voided. The payment record and its entry are kept; a reversing entry is posted. */
+  voidedBy?: ID; voidedAt?: string; voidDate?: ISODate; voidReason?: string; voidJeId?: ID; /** voided although the bank shows it cleared */ voidedAfterClearing?: boolean;
 }
+export interface CreditLine { accountNumber: string; amount: Cents; description: string; projectId?: ID; costCodeId?: ID; contractId?: ID }
+/**
+ * A credit from a vendor (credit memo) or a charge back to a contractor (back-charge). Posting reduces what is owed:
+ * Dr Accounts Payable (and Retainage Payable for a back-charge), Cr the coded cost. It is then applied against open bills.
+ */
+export interface VendorCredit {
+  id: ID; entityId: ID; vendorId: ID; number: string; date: ISODate; description: string; kind: 'credit_memo' | 'back_charge'; contractId?: ID;
+  lines: CreditLine[]; total: Cents; /** back-charge only: the part taken out of retainage held on the contract */ retainageReduced: Cents;
+  status: 'awaiting_approval' | 'approved' | 'rejected'; requiredRoles: Role[]; approvals: Approval[]; createdBy: ID; createdAt: string; jeId?: ID; note?: string;
+  applications: { billId: ID; amount: Cents; date: ISODate; appliedBy: ID }[]; applied: Cents;
+}
+export type ComplianceMode = 'off' | 'warn' | 'block';
+/** w9 = a W-9 must be on file; coi = a vendor with a contract must have an unexpired insurance certificate. */
+export interface ComplianceRule { id: 'w9' | 'coi'; mode: ComplianceMode }
 
 export interface ArInvoice {
   id: ID; entityId: ID; customerId: ID; number: string; date: ISODate; dueDate: ISODate; description: string;
@@ -83,6 +103,8 @@ export interface BankTxn {
   id: ID; bankAccountId: ID; date: ISODate; amount: Cents; description: string;
   source: 'simulated_feed' | 'csv' | 'manual'; simulatedFromLineId?: ID;
   matchedLineId?: ID; matchedBy?: ID; matchedAt?: string;
+  /** Why a person needs to look at this item again (for example its payment was voided after it cleared). */
+  needsReview?: string;
 }
 
 export interface Project {
@@ -200,6 +222,7 @@ export interface State {
   retainageReleases: RetainageRelease[]; lienWaivers: LienWaiver[]; draws: Draw[];
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
+  vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

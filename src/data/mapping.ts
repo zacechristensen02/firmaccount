@@ -47,6 +47,8 @@ export const COLLECTIONS: Collection[] = [
   { key: 'bills', table: 'bills', children: [{ field: 'lines', table: 'bill_lines', fk: 'bill_id', mode: 'append' }, { field: 'approvals', table: 'bill_approvals', fk: 'bill_id', mode: 'replace' }] },
   { key: 'bankAccounts', table: 'bank_accounts' },
   { key: 'payments', table: 'payments' },
+  { key: 'vendorCredits', table: 'vendor_credits', children: [{ field: 'lines', table: 'vendor_credit_lines', fk: 'credit_id', mode: 'append' }, { field: 'approvals', table: 'vendor_credit_approvals', fk: 'credit_id', mode: 'replace' }, { field: 'applications', table: 'vendor_credit_applications', fk: 'credit_id', mode: 'append' }] },
+  { key: 'complianceRules', table: 'compliance_rules' },
   { key: 'lienWaivers', table: 'lien_waivers' },
   { key: 'retainageReleases', table: 'retainage_releases' },
   { key: 'draws', table: 'draws', children: [{ field: 'items', table: 'draw_items', fk: 'draw_id', mode: 'replace' }] },

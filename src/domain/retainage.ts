@@ -15,6 +15,7 @@ export function retainagePosition(s: State, contractId: ID): RetainagePosition {
     const parts = allocate(b.retainageHeld, b.lines.map((l) => l.amount));
     b.lines.forEach((l, i) => { if (l.contractId === contractId) withheld += parts[i]; });
   }
+  for (const c of s.vendorCredits) if (c.status === 'approved' && c.contractId === contractId) withheld -= c.retainageReduced;   // a back-charge reduces the retainage base
   const mine = s.retainageReleases.filter((r) => r.contractId === contractId);
   const released = mine.filter((r) => r.status === 'approved').reduce((a, r) => a + r.amount, 0);
   const pending = mine.filter((r) => r.status === 'pending').reduce((a, r) => a + r.amount, 0);

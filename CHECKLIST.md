@@ -23,17 +23,17 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 145 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 162 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests and 36 Phase 3 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests and 17 AP corrections tests (below).
 
 ## Server build (branch `server-build`)
 
 | Step | Status |
 | --- | --- |
 | 1. Apply migrations to Supabase | **Not done** — no project available. Migrations apply cleanly to local Postgres. |
-| 2. Tables for every sub-ledger | **Done.** 46 tables (10 added in Phase 3; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
+| 2. Tables for every sub-ledger | **Done.** 51 tables (10 added in Phase 3, 5 in AP corrections; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
 | 3. Supabase Auth sign-in | **Written, never run.** Sign-in screen with email + password and an authenticator-code step. No project to test against. Linking a sign-in to an application user is a manual database step; there is no admin screen for it. |
 | 4. Writes only through server functions | **Done and tested locally.** 35 commands, one transaction each, row-level security read-only, direct writes revoked. Edge Function wrapper written but never run. |
 | 4b. Reads | **Done and tested locally.** `app_snapshot()` returns what the caller may read in one call. |
@@ -193,6 +193,53 @@ $865,568.00 → $474,291.95 (four months of depreciation, $391,276.05); accumula
 $2,691,276.05; Payson loan balance $2,600,000.00 → $2,610,373.96 and availability $6,800,000.00 → $6,789,626.04 (two months
 of interest, $10,373.96, added from the interest reserve); Construction in Progress $9,917,400.00 → $9,927,773.96.
 NOI, the Payson budget, forecast and variance are unchanged. Steps 4–6 moved no figures.
+
+## AP corrections and compliance (branch `ap-corrections`)
+
+Steps 1–3 of five are built. Steps 4–5 have not been started.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Payment voids and reissues | **Done** | Accounts Payable → open a bill → Void; Reconciliation → Needs review |
+| 2. Vendor credit memos and back-charges | **Done** | Accounts Payable → Credits and back-charges |
+| 3. Compliance holds | **Done** | Accounting → Vendor Compliance; the payment form on a bill |
+| 4. Draw package in the standard lender layout | Not started | — |
+| 5. 1099 totals | Not started | — |
+
+What works:
+- Void: a controller voids a payment with a reason and date. The exact reverse of the payment entry is posted, the bill
+  reopens, and the payment row and both entries stay on record. A payment already matched to a bank item needs an extra
+  acknowledgement and that bank item is marked for review until a controller resolves it. A voided payment cannot be
+  voided again; paying again is a new payment.
+- Credits: a credit memo or back-charge is coded like a bill, approved under the same amount tiers (never by the person
+  who entered it), and posted on approval (Dr Accounts Payable, Cr the coded cost). It is applied against open bills of
+  the same vendor and entity, never beyond the bill or the credit. What is left unapplied shows as a negative in AP aging,
+  and aging still equals the ledger.
+- Back-charge: must be against one contract of that vendor and cannot exceed what was billed on it. It reduces the
+  contract's billed-to-date and project cost, and takes the contract's retainage share out of Retainage Payable.
+- Compliance: W-9 on file and insurance certificate expiry per vendor (a certificate is expected only of vendors with a
+  contract, checked against the payment date). Each rule is off, warn or block. Warn needs an acknowledgement; block needs
+  a controller's override with a reason. Both are recorded on the payment and in the audit log. The Vendor Compliance page
+  lists what is missing, expired, or expiring within 30 days.
+- Eight new commands (70 in total), in demo mode and database mode; migration 0009.
+
+Limits of what was built:
+- A void does not contact a bank: it is a bookkeeping correction. No stop-payment, no check register, no positive pay.
+- A credit application cannot be undone, and an approved credit cannot be reversed in the app.
+- A back-charge's retainage share is the contract rate, limited to retainage still held and not already requested for release.
+- Compliance tracks dates and a yes/no flag only. No documents are stored or read; no reminders are sent to vendors.
+- Insurance is one expiry date per vendor: no policy types, limits, or additional-insured checks.
+- Compliance rules apply to the whole organization, not per entity, project or vendor.
+- The rule in force when a payment is made is what counts; changing a rule later does not revisit earlier payments.
+
+Demo data: Freedom's December utilities check is voided and reissued; a $600 insurance credit memo is approved and applied
+at Geneva; a $12,000 back-charge to the general contractor is approved by the project manager and waits for the
+controller; Clearview Janitorial is on a compliance hold (no W-9, rule set to block).
+
+Demo figures that moved: Geneva insurance expense $44,400.00 → $43,800.00, so consolidated NOI $1,461,120.00 →
+$1,461,720.00 and net income $474,291.95 → $474,891.95; Accounts Payable $1,407,650.00 → $1,407,050.00. Cash, total
+assets, the Payson budget and loan are unchanged (the reissued check replaces the voided one; the back-charge is not yet
+posted).
 
 ## Planned (not started)
 

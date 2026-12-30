@@ -1,3 +1,4 @@
+import { BankReviewItems } from './apx';
 import { useMemo, useState } from 'react';
 import { cashLines, reconSummary, suggestMatches } from '../../domain/banking';
 import { fmt, toCents } from '../../domain/money';
@@ -108,6 +109,7 @@ export function Reconciliation() {
       <Card title={`Uncleared ledger items (${sum.outstanding.length})`} right={<span className="muted small">Outstanding checks and deposits in transit</span>}>
         <Table rows={sum.outstanding} rowKey={(l) => l.line.id} onRow={(l) => setJe(l.je.id)} empty="Every ledger cash line has cleared the bank." cols={[{ header: 'Date', cell: (l) => l.je.date }, { header: 'Entry', cell: (l) => <span className="mono">{l.je.id}</span> }, { header: 'Memo', cell: (l) => l.je.memo }, { header: 'Amount', num: true, cell: (l) => <Money v={l.signed} color />, foot: <Money v={sum.outstandingTotal} /> }]} />
       </Card>
+      <BankReviewItems bankId={bankId} />
       <Card title="Recently matched">
         <Table rows={matched} rowKey={(t) => t.id} empty="No matches yet." cols={[{ header: 'Bank date', cell: (t) => t.date }, { header: 'Description', cell: (t) => t.description }, { header: 'Amount', num: true, cell: (t) => <Money v={t.amount} color /> },
           { header: 'Ledger entry', cell: (t) => { const l = lines.find((x) => x.line.id === t.matchedLineId); return l ? <button className="link mono" onClick={() => setJe(l.je.id)}>{l.je.id}</button> : ''; } },

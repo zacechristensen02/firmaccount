@@ -4,7 +4,7 @@ import { postEntry, type LineInput } from './ledger';
 import { fmt, pctOf, type Cents } from './money';
 import { budgetHeadroom, contractSummary } from './projects';
 import { billWaiverCheck } from './waivers';
-import type { Bill, BillLine, ID, ISODate, Payment, Role, State, User, Vendor } from './types';
+import type { ComplianceMode, ComplianceRule, VendorCredit, Bill, BillLine, ID, ISODate, Payment, Role, State, User, Vendor } from './types';
 
 export function createVendor(s: State, actor: User, input: Omit<Vendor, 'id'>): Vendor {
   assertRole(actor, 'create vendors', 'accounting', 'controller', 'pm');
@@ -27,14 +27,29 @@ export function verifyVendorBank(s: State, actor: User, vendorId: ID): void {
 export const normalizeInvoiceNumber = (n: string): string => n.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
 export const requiredRolesFor = (s: State, total: Cents): Role[] =>
   (s.approvalTiers.find((t) => t.upTo === null || total <= t.upTo) ?? s.approvalTiers[s.approvalTiers.length - 1]).roles;
-export const openBalance = (b: Bill): Cents => (b.jeId ? b.total - b.retainageHeld - b.paid : 0);
+/** What is left of an approved vendor credit to apply against bills. */
+export const creditUnapplied = (c: VendorCredit): Cents => (c.status === 'approved' ? c.total - c.retainageReduced - c.applied : 0);
+export interface ComplianceIssue { rule: ComplianceRule['id']; mode: Exclude<ComplianceMode, 'off'>; message: string }
+export const ruleMode = (s: State, id: ComplianceRule['id']): ComplianceMode => s.complianceRules.find((r) => r.id === id)?.mode ?? 'warn';
+/** Compliance rules a vendor does not meet on a given date. A certificate of insurance is only expected of vendors with a contract. */
+export function complianceIssues(s: State, vendorId: ID, asOf: ISODate): ComplianceIssue[] {
+  const v = must(s.vendors.find((x) => x.id === vendorId), 'Vendor'), out: ComplianceIssue[] = [];
+  const w9 = ruleMode(s, 'w9'), coi = ruleMode(s, 'coi');
+  if (w9 !== 'off' && !v.w9OnFile) out.push({ rule: 'w9', mode: w9, message: 'No W-9 on file' });
+  if (coi !== 'off' && s.contracts.some((c) => c.vendorId === v.id && c.status !== 'draft')) {
+    if (!v.coiExpires) out.push({ rule: 'coi', mode: coi, message: 'No insurance certificate on file' });
+    else if (v.coiExpires < asOf) out.push({ rule: 'coi', mode: coi, message: `Insurance certificate expired ${v.coiExpires}` });
+  }
+  return out;
+}
+export const openBalance = (b: Bill): Cents => (b.jeId ? b.total - b.retainageHeld - b.paid - (b.credited ?? 0) : 0);
 
 export interface BillInput {
   entityId: ID; vendorId: ID; invoiceNumber: string; invoiceDate: ISODate; dueDate: ISODate; description: string;
   lines: Omit<BillLine, 'id'>[]; retainageBps?: number; sourceText?: string;
 }
 
-function validateLines(s: State, entityId: ID, lines: Omit<BillLine, 'id'>[]): void {
+export function validateLines(s: State, entityId: ID, lines: Omit<BillLine, 'id'>[]): void {
   if (!lines.length) fail('no_lines', 'A bill needs at least one line');
   for (const l of lines) {
     if (!Number.isSafeInteger(l.amount) || l.amount <= 0) fail('bad_amount', 'Each bill line needs a positive amount');
@@ -164,7 +179,8 @@ export function scheduleBill(s: State, actor: User, billId: ID, date: ISODate): 
   return b;
 }
 
-export interface PaymentInput { billId: ID; amount: Cents; date: ISODate; method: Payment['method']; bankAccountId: ID; reference: string; /** pay although a required lien waiver is not on file */ acknowledgeMissingWaiver?: boolean }
+export interface PaymentInput { billId: ID; amount: Cents; date: ISODate; method: Payment['method']; bankAccountId: ID; reference: string; /** pay although a required lien waiver is not on file */ acknowledgeMissingWaiver?: boolean;
+  /** pay although a compliance rule set to "warn" is not met */ acknowledgeCompliance?: boolean; /** controller only: pay although a rule set to "block" is not met */ complianceOverrideReason?: string }
 /**
  * Records a payment in the books: Dr A/P, Cr Cash. SIMULATED — no money moves and no bank or payment provider is contacted.
  * Only a signed-in human with a payment role can call this; no AI agent code path reaches it.
@@ -181,6 +197,14 @@ export function payBill(s: State, actor: User, input: PaymentInput): Payment {
   if (bank.restricted) fail('restricted_cash', 'Restricted cash accounts cannot be used for vendor payments');
   const vendor = must(s.vendors.find((v) => v.id === b.vendorId), 'Vendor');
   if (input.method !== 'check' && !vendor.bankVerified) fail('bank_unverified', `${vendor.name}'s bank details are not verified. A controller must verify them before ACH or wire payments.`);
+  // Compliance holds: a blocking rule needs a controller's override with a reason; a warning needs an acknowledgement.
+  const issues = complianceIssues(s, vendor.id, input.date), blocks = issues.filter((i) => i.mode === 'block'), warns = issues.filter((i) => i.mode === 'warn');
+  const override = input.complianceOverrideReason?.trim();
+  if (blocks.length) {
+    if (!override) fail('compliance_block', `${vendor.name} is on a compliance hold: ${blocks.map((i) => i.message).join('; ')}. Fix it on the Vendor Compliance page, or a controller can override with a reason.`);
+    assertRole(actor, 'override a compliance hold', 'controller');
+  }
+  if (warns.length && !input.acknowledgeCompliance && !override) fail('compliance_warning', `${warns.map((i) => i.message).join('; ')}. Fix it, or pay again and acknowledge.`);
   const waiver = billWaiverCheck(s, b);
   if (!waiver.satisfied && !input.acknowledgeMissingWaiver) fail('waiver_missing', `${waiver.missing}. Record the waiver, or pay again and acknowledge that it is missing.`);
   const id = nextId(s, 'PMT');
@@ -190,11 +214,12 @@ export function payBill(s: State, actor: User, input: PaymentInput): Payment {
     lines: [{ accountNumber: accountByRole(s, b.entityId, 'ap').number, debit: input.amount, memo: vendor.name }, { accountNumber: cash.number, credit: input.amount, memo: `${input.method.toUpperCase()} ${input.reference}` }],
     source: { type: 'bill_payment', id }, idempotencyKey: `payment:${id}`,
   });
-  const p: Payment = { id, entityId: b.entityId, billId: b.id, date: input.date, amount: input.amount, method: input.method, reference: input.reference || id, bankAccountId: bank.id, jeId: je.id, createdBy: actor.id, simulated: true, waiverAcknowledged: !waiver.satisfied || undefined };
+  const p: Payment = { id, entityId: b.entityId, billId: b.id, date: input.date, amount: input.amount, method: input.method, reference: input.reference || id, bankAccountId: bank.id, jeId: je.id, createdBy: actor.id, simulated: true, waiverAcknowledged: !waiver.satisfied || undefined,
+    complianceAcknowledged: (warns.length > 0 && !blocks.length) || undefined, complianceOverride: blocks.length ? override : undefined };
   s.payments.push(p);
   b.paid += input.amount;
   if (openBalance(b) === 0) b.status = 'paid'; else if (b.status === 'scheduled') b.status = 'approved';
-  audit(s, actor.id, 'bill.pay', `${fmt(input.amount)} by ${input.method} (simulated)${!waiver.satisfied ? ' — PAID WITHOUT A LIEN WAIVER ON FILE (acknowledged)' : ''}`, { entityId: b.entityId, ref: p.id });
+  audit(s, actor.id, 'bill.pay', `${fmt(input.amount)} by ${input.method} (simulated)${!waiver.satisfied ? ' — PAID WITHOUT A LIEN WAIVER ON FILE (acknowledged)' : ''}${blocks.length ? ` — COMPLIANCE HOLD OVERRIDDEN (${blocks.map((i) => i.message).join('; ')}): ${override}` : warns.length ? ` — COMPLIANCE WARNING ACKNOWLEDGED (${warns.map((i) => i.message).join('; ')})` : ''}`, { entityId: b.entityId, ref: p.id });
   return p;
 }
 
@@ -207,6 +232,8 @@ export function apAging(s: State, entityIds: ID[], asOf: ISODate): AgingBucket[]
     if (!entityIds.includes(b.entityId) || openBalance(b) <= 0) continue;
     const k = out[bucketOf(daysBetween(b.dueDate, asOf))]; k.amount += openBalance(b); k.ids.push(b.id);
   }
+  // Vendor credits not yet applied to a bill reduce what is owed; they sit in Current as a negative.
+  for (const c of s.vendorCredits) { const u = creditUnapplied(c); if (entityIds.includes(c.entityId) && u > 0) { out[0].amount -= u; out[0].ids.push(c.id); } }
   return out;
 }
 export { bucketOf };

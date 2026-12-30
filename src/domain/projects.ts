@@ -118,6 +118,8 @@ export function contractSummary(s: State, contractId: ID): ContractSummary {
     paid += allocate(b.paid, all).reduce((a, x, i) => a + (mine[i] ? x : 0), 0);
     retainageHeld += allocate(b.retainageHeld, all).reduce((a, x, i) => a + (mine[i] ? x : 0), 0);
   }
+  // Approved vendor credits and back-charges coded to the contract reduce what has been billed and the retainage held on it.
+  for (const c of s.vendorCredits) if (c.status === 'approved') { billed -= c.lines.filter((l) => l.contractId === contractId).reduce((a, l) => a + l.amount, 0); if (c.contractId === contractId) retainageHeld -= c.retainageReduced; }
   const revised = original + approvedCOs;
   const retainageReleased = s.retainageReleases.filter((r) => r.contractId === contractId && r.status === 'approved').reduce((a, r) => a + r.amount, 0);
   return { contract, original, approvedCOs, pendingCOs, revised, billed, paid, retainageHeld, retainageReleased, retainageRemaining: retainageHeld - retainageReleased, remaining: Math.max(0, revised - billed), overbilled: billed > revised };
@@ -173,6 +175,8 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
       if (l.contractId && contractIds.has(l.contractId)) r.billedOnContracts += l.amount;
     });
   }
+  for (const c of s.vendorCredits) if (c.status === 'approved') for (const l of c.lines)
+    if (l.projectId === projectId && l.costCodeId && l.contractId && contractIds.has(l.contractId)) row(l.costCodeId).billedOnContracts -= l.amount;
   const rows: BudgetRow[] = [];
   for (const [ccId, r] of acc) {
     r.revisedBudget = r.originalBudget + r.revisions;

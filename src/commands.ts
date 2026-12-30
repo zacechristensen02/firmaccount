@@ -4,6 +4,7 @@ import { createEntity, setApprovalTiers, updateUserAccess } from './domain/admin
 import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank } from './domain/ap';
 import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
+import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
@@ -57,7 +58,7 @@ export const COMMANDS: Record<string, Command> = {
   'bill.approve': { shape: { billId: 's' }, run: (s, a, i) => approveBill(s, a, i.billId) },
   'bill.reject': { shape: { billId: 's', reason: 's', as: 's?' }, run: (s, a, i) => rejectBill(s, a, i.billId, i.reason, i.as === 'disputed' ? 'disputed' : 'rejected') },
   'bill.schedule': { shape: { billId: 's', date: 's' }, run: (s, a, i) => scheduleBill(s, a, i.billId, i.date) },
-  'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's', acknowledgeMissingWaiver: 'b?' }, run: (s, a, i) => payBill(s, a, i as any) },
+  'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's', acknowledgeMissingWaiver: 'b?', acknowledgeCompliance: 'b?', complianceOverrideReason: 's?' }, run: (s, a, i) => payBill(s, a, i as any) },
   'customer.create': { shape: { name: 's', type: 's', entityId: 's', propertyId: 's?', monthlyRent: 'i?', leaseEnd: 's?' }, run: (s, a, i) => createCustomer(s, a, i as any) },
   'invoice.create': { shape: { customerId: 's', date: 's', dueDate: 's', description: 's', lines: 'a' }, run: (s, a, i) => createInvoice(s, a, i as any) },
   'receipt.record': { shape: { customerId: 's', date: 's', amount: 'i', bankAccountId: 's', reference: 's', applications: 'a' }, run: (s, a, i) => receivePayment(s, a, i as any) },
@@ -106,6 +107,15 @@ export const COMMANDS: Record<string, Command> = {
   'recurring.setActive': { shape: { templateId: 's', active: 'b' }, run: (s, a, i) => setTemplateActive(s, a, i as any) },
   'recurring.post': { shape: { templateId: 's', period: 's', lines: 'a?' }, run: (s, a, i) => postRecurring(s, a, i as any) },
   'recurring.skip': { shape: { templateId: 's', period: 's', reason: 's' }, run: (s, a, i) => skipRecurring(s, a, i as any) },
+  // ---- AP corrections and compliance. A correction never edits a posted entry; it posts another one.
+  'payment.void': { shape: { paymentId: 's', date: 's', reason: 's', acknowledgeCleared: 'b?' }, run: (s, a, i) => voidPayment(s, a, i as any) },
+  'bank.resolveReview': { shape: { txnId: 's', note: 's' }, run: (s, a, i) => resolveBankReview(s, a, i as any) },
+  'credit.create': { shape: { entityId: 's', vendorId: 's', number: 's', date: 's', description: 's', kind: 's', lines: 'a' }, run: (s, a, i) => createCredit(s, a, i as any) },
+  'credit.approve': { shape: { creditId: 's' }, run: (s, a, i) => approveCredit(s, a, i as any) },
+  'credit.reject': { shape: { creditId: 's', reason: 's' }, run: (s, a, i) => rejectCredit(s, a, i as any) },
+  'credit.apply': { shape: { creditId: 's', applications: 'a' }, run: (s, a, i) => applyCredit(s, a, i as any) },
+  'vendor.updateCompliance': { shape: { vendorId: 's', w9OnFile: 'b', coiExpires: 's?' }, run: (s, a, i) => updateVendorCompliance(s, a, i as any) },
+  'compliance.setRule': { shape: { rule: 's', mode: 's' }, run: (s, a, i) => setComplianceRule(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

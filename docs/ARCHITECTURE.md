@@ -117,6 +117,17 @@ General accounting practice; not reviewed by a CPA. Book figures only.
 - **Tie-outs**: register cost = Land + Buildings; register accumulated = Accumulated Depreciation; funded draws +
   reserve interest = the construction loan balance.
 
+## Payables corrections (`domain/apCorrections.ts`)
+
+- **Void**: the payment keeps its row and entry; a mirror entry is posted with `source = payment_void` and linked by
+  `reversesId`. `bill.paid` falls, so the open-bills tie-out follows the ledger.
+- **Vendor credit**: `openBalance(bill) = total − retainage − paid − credited`. Approval posts the credit; applying it only
+  moves value between the credit and a bill, so the Accounts Payable tie-out is "open bills less unapplied credits".
+- **Back-charge**: contract summaries, the cost report's billed-on-contract and the retainage position each subtract
+  approved credits coded to the contract, so they are derived, not stored.
+- **Compliance**: `complianceIssues(vendor, date)` is the single check used by the payment engine, the payment form and
+  the compliance page, so they cannot disagree.
+
 ## Authorization
 
 `core.ts` — every domain operation calls `assertAccess(user, entityId)` and `assertRole(user, action, ...roles)` before
@@ -163,7 +174,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-46 tables in eight files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+51 tables in nine files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

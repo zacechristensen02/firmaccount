@@ -109,7 +109,7 @@ export function unmatch(s: State, actor: User, txnId: ID): void {
   const txn = must(s.bankTxns.find((t) => t.id === txnId), 'Bank transaction');
   const bank = must(s.bankAccounts.find((b) => b.id === txn.bankAccountId), 'Bank account');
   assertAccess(actor, bank.entityId); assertRole(actor, 'undo reconciliation matches', 'controller');
-  txn.matchedLineId = undefined; txn.matchedBy = undefined; txn.matchedAt = undefined;
+  txn.matchedLineId = undefined; txn.matchedBy = undefined; txn.matchedAt = undefined; txn.needsReview = undefined;
   audit(s, actor.id, 'bank.unmatch', txn.id, { entityId: bank.entityId, ref: txn.id });
 }
 /** For bank-only items (fees, interest): posts the missing entry and matches it in one atomic step. */

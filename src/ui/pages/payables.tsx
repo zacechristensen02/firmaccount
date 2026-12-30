@@ -1,19 +1,20 @@
 import { useMemo, useState } from 'react';
 import { extractInvoice, recommend, type Extraction } from '../../ai/classifier';
-import { AGING_LABELS, apAging, approvalBlocker, bucketOf, openBalance, pendingRoles } from '../../domain/ap';
+import { AGING_LABELS, apAging, approvalBlocker, bucketOf, openBalance, pendingRoles, creditUnapplied } from '../../domain/ap';
 import { addDays, daysBetween } from '../../domain/core';
 import { billWaiverCheck } from '../../domain/waivers';
 import { fmt, toCents } from '../../domain/money';
 import type { Bill, BillStatus, ID, Payment } from '../../domain/types';
 import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs } from '../components';
 import { useCtx } from '../ctx';
+import { complianceReady, CompliancePrompt, PaymentRow, VendorCredits } from './apx';
 import { JeView } from './ledger';
 
 const STATUSES: BillStatus[] = ['received', 'processing', 'needs_review', 'awaiting_approval', 'approved', 'scheduled', 'paid', 'disputed', 'rejected'];
 
 export function Payables() {
   const { s, scope, params, toast, asOf } = useCtx();
-  const [tab, setTab] = useState<'inbox' | 'aging' | 'vendors'>((params.tab as 'inbox') ?? 'inbox');
+  const [tab, setTab] = useState<'inbox' | 'credits' | 'aging' | 'vendors'>((params.tab as 'inbox') ?? 'inbox');
   const [status, setStatus] = useState<BillStatus | 'all' | 'open'>('all'); const [q, setQ] = useState((params.q as string) ?? '');
   const [open, setOpen] = useState<ID | null>((params.bill as ID) ?? null); const [creating, setCreating] = useState(false);
   const vendor = (id: ID) => s.vendors.find((v) => v.id === id)?.name ?? '';
@@ -27,7 +28,8 @@ export function Payables() {
       <PageHead title="Accounts Payable" sub="Invoice inbox, coding, approvals and payments. A bill reaches the ledger only when every required approval is recorded.">
         <button className="btn primary" onClick={() => setCreating(true)}>New bill</button>
       </PageHead>
-      <Tabs value={tab} onChange={setTab} tabs={[['inbox', 'Invoice inbox'], ['aging', 'AP aging'], ['vendors', 'Vendors']]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['inbox', 'Invoice inbox'], ['credits', `Credits and back-charges${s.vendorCredits.some((c) => scope.includes(c.entityId) && c.status === 'awaiting_approval') ? ' (awaiting approval)' : ''}`], ['aging', 'AP aging'], ['vendors', 'Vendors']]} />
+      {tab === 'credits' && <VendorCredits />}
       {tab === 'inbox' && <>
         <div className="row">
           <button className={`btn sm ${status === 'all' ? 'primary' : ''}`} onClick={() => setStatus('all')}>All {mine.length}</button>
@@ -57,6 +59,8 @@ function Aging({ onOpen }: { onOpen: (id: ID) => void }) {
   const buckets = apAging(s, scope, asOf);
   const byVendor = new Map<ID, number[]>();
   for (const b of s.bills) { if (!scope.includes(b.entityId) || openBalance(b) <= 0) continue; const r = byVendor.get(b.vendorId) ?? [0, 0, 0, 0, 0]; r[bucketOf(daysBetween(b.dueDate, asOf))] += openBalance(b); byVendor.set(b.vendorId, r); }
+  // Credits not yet applied reduce what the vendor is owed; they sit in Current as a negative.
+  for (const c of s.vendorCredits) { const u = creditUnapplied(c); if (!scope.includes(c.entityId) || u <= 0) continue; const r = byVendor.get(c.vendorId) ?? [0, 0, 0, 0, 0]; r[0] -= u; byVendor.set(c.vendorId, r); }
   const rows = [...byVendor.entries()].map(([id, r]) => ({ id, r, total: r.reduce((a, x) => a + x, 0) })).sort((a, b) => b.total - a.total);
   const [sel, setSel] = useState<ID | null>(null);
   return (
@@ -105,14 +109,13 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const [reason, setReason] = useState(''); const [je, setJe] = useState<ID | null>(null);
   const banks = s.bankAccounts.filter((x) => b && x.entityId === b.entityId && !x.restricted);
   const [pay, setPay] = useState({ amount: '', date: asOf, method: 'ach' as Payment['method'], bankAccountId: banks[0]?.id ?? '', reference: '' });
-  const [sched, setSched] = useState(addDays(asOf, 7)); const [ackWaiver, setAckWaiver] = useState(false);
+  const [sched, setSched] = useState(addDays(asOf, 7)); const [ackWaiver, setAckWaiver] = useState(false); const [comp, setComp] = useState({ ack: false, reason: '' });
   if (!b) return null;
   const v = s.vendors.find((x) => x.id === b.vendorId)!, blocker = approvalBlocker(b, me), open = openBalance(b);
   const payments = s.payments.filter((p) => p.billId === b.id);
-  const reconciled = (p: Payment) => { const j = s.journal.find((x) => x.id === p.jeId); return s.bankTxns.find((t) => j?.lines.some((l) => l.id === t.matchedLineId)); };
   const name = (uid: ID) => s.users.find((u) => u.id === uid)?.name;
   const waiver = billWaiverCheck(s, b);
-  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } run('bill.pay', { billId: b.id, ...pay, amount, acknowledgeMissingWaiver: !waiver.satisfied ? true : undefined }, `Payment of ${fmt(amount)} recorded (simulated)`); };
+  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } run('bill.pay', { billId: b.id, ...pay, amount, acknowledgeMissingWaiver: !waiver.satisfied ? true : undefined, acknowledgeCompliance: comp.ack || undefined, complianceOverrideReason: comp.reason.trim() || undefined }, `Payment of ${fmt(amount)} recorded (simulated)`); };
   return (
     <Modal wide title={<>{v.name} · {b.invoiceNumber} <Status s={b.status} /></>} onClose={onClose}>
       <div className="grid g2">
@@ -122,7 +125,7 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
         </dl>
         <dl className="kv">
           <dt>Invoice total</dt><dd className="num">{fmt(b.total)}</dd><dt>Retainage held ({b.retainageBps / 100}%)</dt><dd className="num">{fmt(-b.retainageHeld)}</dd>
-          <dt>Paid</dt><dd className="num">{fmt(-b.paid)}</dd><dt><strong>Open balance</strong></dt><dd className="num"><strong>{b.jeId ? fmt(open) : 'Not yet a liability'}</strong></dd>
+          <dt>Paid</dt><dd className="num">{fmt(-b.paid)}</dd>{!!b.credited && <><dt>Vendor credits applied</dt><dd className="num">{fmt(-b.credited)}</dd></>}<dt><strong>Open balance</strong></dt><dd className="num"><strong>{b.jeId ? fmt(open) : 'Not yet a liability'}</strong></dd>
         </dl>
       </div>
       <Table rows={b.lines} cols={[{ header: 'GL account', cell: (l) => `${l.accountNumber} ${s.accounts.find((a) => a.entityId === b.entityId && a.number === l.accountNumber)?.name ?? ''}` }, { header: 'Description', cell: (l) => l.description },
@@ -139,7 +142,7 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
           {waiver.required && <p style={{ margin: '0 0 4px' }}>Lien waiver: {waiver.satisfied ? <Badge tone="ok">received</Badge> : <><Badge tone="warn">not received</Badge> <button className="link" onClick={() => { onClose(); go('retainage', { tab: 'waivers' }); }}>record it</button></>}</p>}
           {b.kind === 'retainage_release' && <p style={{ margin: '0 0 4px' }}><Badge tone="info">retainage release</Badge> Moves previously withheld retainage into Accounts Payable; it adds no new project cost.</p>}
           {b.jeId ? <p style={{ margin: 0 }}>Liability posted: <button className="link mono" onClick={() => setJe(b.jeId!)}>{b.jeId}</button></p> : <p className="muted" style={{ margin: 0 }}>Nothing is posted until the bill is fully approved.</p>}
-          {payments.map((p) => { const t = reconciled(p); return <p key={p.id} style={{ margin: '4px 0 0' }}>{p.date} · {fmt(p.amount)} by {p.method.toUpperCase()} {p.reference} <Badge tone="warn">simulated</Badge> · <button className="link mono" onClick={() => setJe(p.jeId)}>{p.jeId}</button> · {t ? <Badge tone="ok">reconciled to {t.id}</Badge> : <button className="link" onClick={() => { onClose(); go('reconciliation', { bank: p.bankAccountId }); }}>not reconciled — open reconciliation</button>}</p>; })}
+          {payments.map((p) => <PaymentRow key={p.id} p={p} onJe={setJe} />)}
         </div>
       </div>
       <div className="card pad" style={{ background: 'var(--surface-2)' }}>
@@ -157,10 +160,11 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <Field label="Reference"><input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Check no. / trace" /></Field>
           </div>
           {!waiver.satisfied && <label className="note warn row" style={{ marginTop: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={ackWaiver} onChange={(e) => setAckWaiver(e.target.checked)} /><span><strong>Lien waiver missing.</strong> {waiver.missing}. Tick to pay without it; the acknowledgement is recorded on the payment and in the audit log.</span></label>}
-          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={doPay} disabled={!waiver.satisfied && !ackWaiver}>Record simulated payment</button>
+          <CompliancePrompt vendorId={b.vendorId} date={pay.date} value={comp} onChange={setComp} />
+          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={doPay} disabled={(!waiver.satisfied && !ackWaiver) || !complianceReady(s, b.vendorId, pay.date, comp)}>Record simulated payment</button>
             {b.status === 'approved' && <><input type="date" value={sched} onChange={(e) => setSched(e.target.value)} aria-label="Schedule date" /><button className="btn" onClick={() => run('bill.schedule', { billId: b.id, date: sched }, 'Payment scheduled')}>Schedule</button></>}
             <span className="muted small">Records Dr A/P, Cr Cash. No bank or payment provider is contacted.</span></div></>}
-        {b.status === 'paid' && <p className="muted" style={{ margin: 0 }}>Paid in full{b.retainageHeld > 0 ? `; ${fmt(b.retainageHeld)} retainage remains held (release workflow is planned)` : ''}.</p>}
+        {b.status === 'paid' && <p className="muted" style={{ margin: 0 }}>Paid in full{b.retainageHeld > 0 ? `; ${fmt(b.retainageHeld)} retainage remains held until it is released on the Retainage page` : ''}.</p>}
         {b.status === 'rejected' && <p className="muted" style={{ margin: 0 }}>Rejected. The invoice number is free to be entered again.</p>}
       </div>
       {je && <JeView id={je} onClose={() => setJe(null)} />}

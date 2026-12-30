@@ -25,7 +25,8 @@ export function cashFlow(s: State, entityIds: ID[], from: ISODate | undefined, t
     if (b.kind === 'retainage_release') return [1, 1];
     const total = b.lines.reduce((a, l) => a + l.amount, 0); return [b.lines.filter((l) => l.accountNumber === '1510').reduce((a, l) => a + l.amount, 0), total || 1]; };
   for (const b of s.bills) if (b.jeId) capitalShare.set(b.jeId, share(b.id));
-  for (const p of s.payments) capitalShare.set(p.jeId, share(p.billId));
+  for (const p of s.payments) { capitalShare.set(p.jeId, share(p.billId)); if (p.voidJeId) capitalShare.set(p.voidJeId, share(p.billId)); }
+  for (const c of s.vendorCredits) if (c.jeId) capitalShare.set(c.jeId, [c.lines.filter((l) => l.accountNumber === '1510').reduce((a, l) => a + l.amount, 0), c.total || 1]);
 
   // Change over the period by account, in debit-minus-credit terms. Year-end closing entries move no cash and are left out.
   const delta = new Map<string, { a: Account; d: Cents }>(); let begin = 0, end = 0, constructionPayables = 0;

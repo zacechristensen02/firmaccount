@@ -2,6 +2,7 @@
 // accounting engine (bills → approvals → postings → payments → bank matches), so the demo data reconciles by construction.
 // No real company's financial information is used.
 import { approveBill, createBill, createVendor, payBill, pendingRoles, submitBill, verifyVendorBank, type BillInput } from './ap';
+import { applyCredit, approveCredit, createCredit, setComplianceRule, voidPayment } from './apCorrections';
 import { createCustomer, createInvoice, receivePayment } from './ar';
 import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
 import { accountId, addDays, instantiateCoa, user } from './core';
@@ -40,6 +41,7 @@ export function seedState(): State {
     { id: 'U-SAM', name: 'Sam Ito', title: 'System Administrator', roles: ['admin'], entityIds: 'all' },
   ];
   s.currentUserId = 'U-RILEY';
+  s.complianceRules = [{ id: 'w9', mode: 'warn' }, { id: 'coi', mode: 'warn' }];
   s.approvalTiers = [
     { upTo: usd(1000), roles: ['accounting'], label: 'Designated accounting approver' },
     { upTo: usd(10000), roles: ['pm'], label: 'Project manager' },
@@ -129,7 +131,7 @@ export function seedState(): State {
     civil: ven('Basin Civil Engineering', 'Engineer', '1510', { coi: '2027-03-31' }), legal: ven('Hartwell & Crane LLP', 'Legal', '6500', { is1099: true }),
     lender: ven('Wasatch Community Bank', 'Lender', '1510'), gc: ven('Ridgeline Builders', 'General contractor', '1510', { coi: '2027-01-31' }),
     landscape: ven('Granite Peak Landscaping', 'Property services', '6100', { is1099: true }), utility: ven('Front Range Utilities Co.', 'Utilities', '6000'),
-    insurance: ven('Sentinel Property Insurance', 'Insurance', '6300'), janitorial: ven('Clearview Janitorial', 'Property services', '6000', { is1099: true }),
+    insurance: ven('Sentinel Property Insurance', 'Insurance', '6300'), janitorial: ven('Clearview Janitorial', 'Property services', '6000', { is1099: true, w9: false }),   // never sent a W-9: see the compliance hold at the end
     payroll: ven('Keystone Payroll Services', 'Payroll', '6600'), fire: ven('Ironwood Fire Protection', 'Subcontractor', '1510', { w9: false, verify: false, coi: '2026-09-30' }),
   };
 
@@ -144,7 +146,7 @@ export function seedState(): State {
     if (stage === 'awaiting') return b;
     while (pendingRoles(b).length) approveBill(s, U(approver[pendingRoles(b)[0]]), b.id);
     if (waiver) recordWaiver(s, avery, { billId: b.id, type: 'conditional', scope: 'progress', amount: b.total - b.retainageHeld, throughDate: input.invoiceDate, received: waiver === 'received' });
-    if (stage === 'paid') payBill(s, riley, { billId: b.id, amount: b.total - b.retainageHeld, date: payDate ?? addDays(input.invoiceDate, 20), method, bankAccountId: BANK[b.entityId], reference: `${method.toUpperCase()}-${b.id.slice(-4)}` });
+    if (stage === 'paid') payBill(s, riley, { billId: b.id, amount: b.total - b.retainageHeld, date: payDate ?? addDays(input.invoiceDate, 20), method, bankAccountId: BANK[b.entityId], reference: `${method.toUpperCase()}-${b.id.slice(-4)}`, acknowledgeCompliance: true });
     return b;
   };
   const dev = (projectId: ID, code: string, amount: number, description: string, contractId?: ID) =>
@@ -286,6 +288,23 @@ export function seedState(): State {
     addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: addDays(c.je.date, 2), amount: c.signed, description: `CHECK PAID FRONT RANGE UTILITIES [SIMULATED ${c.line.id}]`, source: 'simulated_feed', simulatedFromLineId: c.line.id });
   addBankTxn(s, riley, { bankAccountId: 'BANK-PAYSON', date: '2026-12-18', amount: usd(-45), description: 'MONTHLY ANALYSIS FEE [SIMULATED]', source: 'simulated_feed' });
   addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: '2026-12-19', amount: usd(-30), description: 'WIRE FEE [SIMULATED]', source: 'simulated_feed' });
+
+  // ---------- AP corrections ----------
+  // A lost check: Freedom's December utilities check is voided and paid again. The bill, both payments and all three entries stay on record.
+  const lost = s.payments.find((p) => p.billId === s.bills.find((b) => b.invoiceNumber === 'FRU-F-202612')!.id)!;
+  voidPayment(s, riley, { paymentId: lost.id, date: '2026-12-28', reason: 'Check lost in the mail; stop payment placed' });
+  payBill(s, riley, { billId: lost.billId, amount: lost.amount, date: '2026-12-29', method: 'check', bankAccountId: lost.bankAccountId, reference: 'CHECK-REISSUE' });
+  // A vendor credit: the insurer reduced Geneva's December premium. Approved, then applied against the December bill.
+  const memo = createCredit(s, avery, { entityId: 'E-GENEVA', vendorId: V.insurance, number: 'SPI-CM-1187', date: '2026-12-10', description: 'Premium adjustment after loss-run review', kind: 'credit_memo',
+    lines: [{ accountNumber: '6300', amount: usd(600), description: 'Premium adjustment' }] });
+  approveCredit(s, riley, { creditId: memo.id });
+  applyCredit(s, riley, { creditId: memo.id, applications: [{ billId: s.bills.find((b) => b.invoiceNumber === 'SPI-G-202612')!.id, amount: usd(600) }] });
+  // A back-charge to the general contractor, approved by the project manager and left for the controller to approve.
+  const back = createCredit(s, avery, { entityId: P, vendorId: V.gc, number: 'BC-PF-001', date: '2026-12-18', description: 'Damaged curb and gutter repaired by others', kind: 'back_charge',
+    lines: [{ accountNumber: '1510', amount: usd(12000), description: 'Curb and gutter repair back-charged', projectId: payson, costCodeId: cc('03-100'), contractId: gc }] });
+  approveCredit(s, morgan, { creditId: back.id });
+  // Compliance: the W-9 rule is tightened from "warn" to "block" in December, which puts Clearview Janitorial (no W-9) on hold.
+  setComplianceRule(s, riley, { rule: 'w9', mode: 'block' });
 
   // An auto-reversing accrual left for a person to review on the Recurring Entries page (nothing is posted for it here).
   createTemplate(s, riley, { entityId: 'E-MGMT', name: 'Unbilled software subscriptions', memo: 'Accrue software subscriptions not yet invoiced', frequency: 'monthly', dayOfMonth: 15, startPeriod: '2026-12', autoReverse: true,
