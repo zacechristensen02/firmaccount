@@ -1,0 +1,79 @@
+// The complete list of state-changing operations the server accepts. Each command names one engine function;
+// there is no generic "write a row" command. Inputs are shape-checked here and rule-checked by the engine.
+import { createEntity, setApprovalTiers, updateUserAccess } from '../src/domain/admin';
+import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank } from '../src/domain/ap';
+import { createCustomer, createInvoice, receivePayment } from '../src/domain/ar';
+import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from '../src/domain/banking';
+import { nextId } from '../src/domain/core';
+import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from '../src/domain/ledger';
+import { addChangeOrder, createContract, createProject, decideChangeOrder, reviseBudget, setBudget } from '../src/domain/projects';
+import { DomainError, type State, type User } from '../src/domain/types';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type In = Record<string, any>;
+/** s = string, i = whole number (cents, basis points), n = number, b = boolean, a = array, o = object. A trailing ? marks it optional. */
+type Shape = Record<string, 's' | 'i' | 'n' | 'b' | 'a' | 'o' | 's?' | 'i?' | 'n?' | 'b?' | 'a?'>;
+interface Command { shape: Shape; run(s: State, actor: User, input: In): unknown }
+
+function check(name: string, input: unknown, shape: Shape): In {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new DomainError('bad_input', `${name}: input must be an object`);
+  const inp = input as In;
+  for (const k of Object.keys(inp)) if (!(k in shape)) throw new DomainError('bad_input', `${name}: unexpected field "${k}"`);
+  for (const [k, spec] of Object.entries(shape)) {
+    const v = inp[k], optional = spec.endsWith('?'), t = spec[0];
+    if (v === undefined || v === null) { if (optional) { delete inp[k]; continue; } throw new DomainError('bad_input', `${name}: "${k}" is required`); }
+    const ok = t === 's' ? typeof v === 'string' && v.length <= 20000 : t === 'i' ? Number.isSafeInteger(v) : t === 'n' ? typeof v === 'number' && Number.isFinite(v)
+      : t === 'b' ? typeof v === 'boolean' : t === 'a' ? Array.isArray(v) && v.length <= 500 : typeof v === 'object' && !Array.isArray(v);
+    if (!ok) throw new DomainError('bad_input', `${name}: "${k}" has the wrong type`);
+  }
+  return inp;
+}
+
+export const COMMANDS: Record<string, Command> = {
+  'entity.create': { shape: { name: 's', kind: 's', description: 's' }, run: (s, a, i) => createEntity(s, a, i as any) },
+  'user.updateAccess': { shape: { userId: 's', roles: 'a', entityIds: 'o' }, run: (s, a, i) => updateUserAccess(s, a, i.userId, i.roles, i.entityIds.all ? 'all' : i.entityIds.ids) },
+  'workflow.setTiers': { shape: { tiers: 'a' }, run: (s, a, i) => setApprovalTiers(s, a, i.tiers) },
+  'account.create': { shape: { entityId: 's', number: 's', name: 's', type: 's' }, run: (s, a, i) => createAccount(s, a, i as any) },
+  'account.setActive': { shape: { id: 's', active: 'b' }, run: (s, a, i) => setAccountActive(s, a, i.id, i.active) },
+  'journal.postManual': { shape: { entityId: 's', date: 's', memo: 's', kind: 's?', lines: 'a' }, run: (s, a, i) => postManualEntry(s, a, { entityId: i.entityId, date: i.date, memo: i.memo, kind: i.kind === 'adjusting' ? 'adjusting' : 'standard', lines: i.lines }) },
+  'journal.reverse': { shape: { jeId: 's', date: 's', reason: 's' }, run: (s, a, i) => reverseEntry(s, a, i.jeId, i.date, i.reason) },
+  'period.close': { shape: { entityId: 's', through: 's' }, run: (s, a, i) => closePeriod(s, a, i.entityId, i.through) },
+  'period.reopen': { shape: { entityId: 's', through: 's?' }, run: (s, a, i) => reopenPeriod(s, a, i.entityId, i.through ?? null) },
+  'intercompany.transfer': { shape: { fromEntityId: 's', toEntityId: 's', amount: 'i', date: 's', memo: 's' }, run: (s, a, i) => intercompanyTransfer(s, a, i as any) },
+  // bankVerified is forced false here as well as in the engine: a client can never create a pre-verified vendor.
+  'vendor.create': { shape: { name: 's', category: 's', w9OnFile: 'b', is1099: 'b', coiExpires: 's?', defaultAccountNumber: 's?' }, run: (s, a, i) => createVendor(s, a, { ...(i as any), bankVerified: false }) },
+  'vendor.verifyBank': { shape: { vendorId: 's' }, run: (s, a, i) => verifyVendorBank(s, a, i.vendorId) },
+  'bill.create': { shape: { entityId: 's', vendorId: 's', invoiceNumber: 's', invoiceDate: 's', dueDate: 's', description: 's', lines: 'a', retainageBps: 'i?', sourceText: 's?', submit: 'b?' },
+    run: (s, a, i) => { const { submit, ...input } = i; const b = createBill(s, a, input as any); if (submit) submitBill(s, a, b.id); return b; } },
+  'bill.submit': { shape: { billId: 's' }, run: (s, a, i) => submitBill(s, a, i.billId) },
+  'bill.approve': { shape: { billId: 's' }, run: (s, a, i) => approveBill(s, a, i.billId) },
+  'bill.reject': { shape: { billId: 's', reason: 's', as: 's?' }, run: (s, a, i) => rejectBill(s, a, i.billId, i.reason, i.as === 'disputed' ? 'disputed' : 'rejected') },
+  'bill.schedule': { shape: { billId: 's', date: 's' }, run: (s, a, i) => scheduleBill(s, a, i.billId, i.date) },
+  'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's' }, run: (s, a, i) => payBill(s, a, i as any) },
+  'customer.create': { shape: { name: 's', type: 's', entityId: 's', propertyId: 's?', monthlyRent: 'i?', leaseEnd: 's?' }, run: (s, a, i) => createCustomer(s, a, i as any) },
+  'invoice.create': { shape: { customerId: 's', date: 's', dueDate: 's', description: 's', lines: 'a' }, run: (s, a, i) => createInvoice(s, a, i as any) },
+  'receipt.record': { shape: { customerId: 's', date: 's', amount: 'i', bankAccountId: 's', reference: 's', applications: 'a' }, run: (s, a, i) => receivePayment(s, a, i as any) },
+  'bank.createAccount': { shape: { entityId: 's', name: 's', institution: 's', last4: 's', restricted: 'b' }, run: (s, a, i) => createBankAccount(s, a, i as any) },
+  // A client may only add items as "manual"; feed and CSV sources are set by their own commands.
+  'bank.addTxn': { shape: { bankAccountId: 's', date: 's', amount: 'i', description: 's' }, run: (s, a, i) => addBankTxn(s, a, { bankAccountId: i.bankAccountId, date: i.date, amount: i.amount, description: i.description, source: 'manual' }) },
+  'bank.importCsv': { shape: { bankAccountId: 's', text: 's' }, run: (s, a, i) => importCsv(s, a, i.bankAccountId, i.text) },
+  'bank.simulateFeed': { shape: { bankAccountId: 's' }, run: (s, a, i) => simulateFeed(s, a, i.bankAccountId) },
+  'bank.acceptMatch': { shape: { txnId: 's', lineId: 's' }, run: (s, a, i) => acceptMatch(s, a, i.txnId, i.lineId) },
+  'bank.unmatch': { shape: { txnId: 's' }, run: (s, a, i) => unmatch(s, a, i.txnId) },
+  'bank.categorize': { shape: { txnId: 's', accountNumber: 's', memo: 's' }, run: (s, a, i) => categorizeTxn(s, a, i.txnId, i.accountNumber, i.memo) },
+  'project.create': { shape: { entityId: 's', name: 's', location: 's', propertyType: 's', acres: 'n', sf: 'n', startDate: 's', targetCompletion: 's', lender: 's?', status: 's' }, run: (s, a, i) => createProject(s, a, { ...(i as any), managerUserId: a.id }) },
+  'budget.set': { shape: { projectId: 's', costCodeId: 's', original: 'i' }, run: (s, a, i) => setBudget(s, a, i.projectId, i.costCodeId, i.original) },
+  'budget.revise': { shape: { projectId: 's', costCodeId: 's', amount: 'i', date: 's', memo: 's' }, run: (s, a, i) => reviseBudget(s, a, i.projectId, i.costCodeId, i.amount, i.date, i.memo) },
+  'contract.create': { shape: { projectId: 's', vendorId: 's', number: 's', title: 's', type: 's', lines: 'a', retainageBps: 'i', status: 's', date: 's' }, run: (s, a, i) => createContract(s, a, i as any) },
+  'changeOrder.add': { shape: { contractId: 's', number: 's', costCodeId: 's', amount: 'i', description: 's', date: 's' }, run: (s, a, i) => addChangeOrder(s, a, i as any) },
+  'changeOrder.decide': { shape: { coId: 's', decision: 's' }, run: (s, a, i) => decideChangeOrder(s, a, i.coId, i.decision === 'approved' ? 'approved' : 'rejected') },
+  // Records what an AI agent suggested and what the person did with it. Writes nothing else.
+  'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
+    run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },
+};
+
+export function runCommand(s: State, actor: User, name: string, input: unknown): unknown {
+  const cmd = Object.prototype.hasOwnProperty.call(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (!cmd) throw new DomainError('unknown_command', `Unknown command "${name}"`);
+  return cmd.run(s, actor, check(name, input, cmd.shape));
+}

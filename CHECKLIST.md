@@ -23,10 +23,25 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 51 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 66 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
-financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, and nine
-database-level integrity tests.
+financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, and 24 server
+and database tests (below).
+
+## Server build (branch `server-build`)
+
+| Step | Status |
+| --- | --- |
+| 1. Apply migrations to Supabase | **Not done** — no project available. Migrations apply cleanly to local Postgres. |
+| 2. Tables for every sub-ledger | **Done.** 32 tables, multi-tenant keys, entity-scoped foreign keys, integer cents. |
+| 3. Supabase Auth sign-in | **Not started.** The server already identifies callers by auth id; the sign-in screen and user linking UI are not built. |
+| 4. Writes only through server functions | **Done and tested locally.** 35 commands, one transaction each, row-level security read-only, direct writes revoked. Edge Function wrapper written but never run. |
+| 5. Switch the app to the database | **Not started.** The UI still uses local storage. |
+| 6. Demo company in the database | **Loader done and tested locally**; not run against Supabase. |
+| 7. Two-user tests against the database | **Done locally** (five users, two tenants) on PGlite. Not yet repeated on Supabase. |
+
+Verified locally only: row-level security uses a stand-in for Supabase's `auth.uid()`. It has the same contract, but the
+policies must be re-checked on a real project before any real data is entered.
 
 ## Completed
 
@@ -84,8 +99,11 @@ all third-party integrations, PDF/Excel export, customizable dashboards, notific
 
 ## Known limitations
 
-- All authorization runs in the browser in this build. The rules are duplicated as database constraints and triggers for
-  the server build, but until that exists nothing is protected from a user with developer tools.
+- In the browser demo all authorization runs in the browser, so nothing is protected from a user with developer tools.
+  The server build enforces the same rules server-side and in the database, but it is not deployed and the UI does not
+  use it yet.
+- The server loads an organization's full data set for every command. Fine at this scale; must be narrowed before
+  volumes grow.
 - Local storage is single-device and can be cleared by the browser. Do not enter real data.
 - "Today" is the device's local date; every as-of figure uses it.
 - Run-rate NOI multiplies the last three complete months by four; DSCR and LTV use that and management value estimates.

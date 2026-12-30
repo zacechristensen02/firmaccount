@@ -16,7 +16,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 51 tests: accounting engine + Postgres schema
+npm test           # 66 tests: accounting engine (42) + server and database (24)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -44,39 +44,58 @@ restricted to three entities), Sam (administrator).
 
 ## Environment variables
 
-**None are required for this build.** The following are reserved for the server build and are not read anywhere yet:
+**None are required for the browser demo.** The server build reads only the Edge Function secrets below; the rest are
+reserved and not read anywhere yet:
 
 | Variable | Used for | Where it may live |
 | --- | --- | --- |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Supabase client (public, RLS-protected) | client |
-| `SUPABASE_SERVICE_ROLE_KEY` | server-side posting functions | **server only** |
+| `SUPABASE_DB_URL` | Edge Function's database connection (provided by Supabase) | **server only** |
+| `APP_ORIGIN` | allowed browser origin for the Edge Function | server |
 | `ANTHROPIC_API_KEY` | Claude provider behind `src/ai/provider.ts` | **server only** |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | live bank feeds | **server only** |
 
 Never put a server-only key in a `VITE_` variable: Vite inlines those into the browser bundle.
 
-## Database (Supabase / Postgres)
+## Server build (written and tested locally; not yet deployed)
 
-The schema is written and tested but **not applied to any hosted database**.
+The browser demo above is unchanged. Alongside it, the `server-build` branch adds the database and the server-side write
+path. Everything in this section runs today against a local Postgres engine in the tests; **nothing has been applied to a
+hosted Supabase project yet.**
 
-- `db/migrations/0001_core_ledger.sql` — entities, per-entity chart of accounts, journal entries and lines with posting
-  triggers (balance, immutability, period lock, idempotency), bills with duplicate prevention and separation-of-duties
-  trigger, bank transactions, append-only audit log, trial-balance view. Covered by `tests/schema.test.ts`, which runs it
-  on PGlite (Postgres compiled to WebAssembly).
-- `db/migrations/0002_row_level_security.sql` — entity-scoped RLS policies using `auth.uid()`. Needs Supabase's `auth`
-  schema, so it is **not** covered by tests. Review before applying.
+- `db/migrations/0001_core_ledger.sql` — organizations (tenants), users, entities, per-entity chart of accounts, journal
+  entries and lines with posting triggers (balance, immutability, period lock, idempotency), append-only audit log.
+- `db/migrations/0002_subledgers.sql` — vendors, bills, bill lines and approvals, payments, customers, invoices, receipts,
+  bank accounts and transactions, projects, cost codes, budgets and revisions, contracts, change orders, loans,
+  properties, approval tiers, AI recommendation log.
+- `db/migrations/0003_row_level_security.sql` — read-only access for signed-in users, limited to their organization and
+  their entity list. No write policies exist and write privileges are revoked, so the browser cannot change any table.
+- `server/commands.ts` — the closed list of 35 operations the server accepts (for example `bill.approve`), each mapped to
+  one engine function with input shape checks.
+- `server/execute.ts` — runs one command for one signed-in person in one transaction: lock the organization, identify
+  the caller from their auth id, load state, run the engine, write only what changed, roll back on any refusal.
+- `server/repository.ts` — maps engine state to rows and back.
+- `supabase/functions/command/index.ts` — the Edge Function wrapper (verifies the JWT, calls `executeCommand`).
+  **Written but never run**: it needs a Supabase project.
 
-When a project slot is free:
+`tests/server.test.ts` (24 tests) applies the migrations, loads the demo company through the engine, and proves — as
+five different signed-in users and two tenants — approvals, entity isolation, row-level security, the no-direct-writes
+rule, rollback, and the database constraints with the application bypassed.
+
+### When a Supabase project is available
 
 ```bash
 npm i -g supabase
 supabase link --project-ref <ref>
-supabase db push            # or paste the two files into the SQL editor, in order
+supabase db push                                  # applies db/migrations in order (copy them to supabase/migrations first)
+npm run build:function                            # bundles the engine into supabase/functions/command/engine.js
+supabase functions deploy command
+supabase secrets set APP_ORIGIN=https://<your-app-host>
 ```
 
-Then implement `PersistenceAdapter` (`src/domain/store.ts`) against Supabase, move every write behind server functions
-that call the domain modules (they are framework-free TypeScript and run unchanged in Node or Deno), and replace the
-user switcher with Supabase Auth. `docs/ARCHITECTURE.md` lists the steps and the tables still to add.
+Then: create users in Supabase Auth and link each to an `app_users` row (`auth_user_id`); load the demo organization or
+create a real one; switch the UI from local storage to the database (steps 3, 5 and 6 of the server build — not done yet).
+Use a dedicated project: the table names (`accounts`, `projects`, `journal_entries` …) collide with other apps.
 
 ## Deploy
 
@@ -97,7 +116,9 @@ src/domain/   accounting engine and business rules (no UI, no framework)
   seed.ts       fictional company, built by running transactions through the engine
 src/ai/       recommendation + Q&A engines behind a provider interface (rules engine today)
 src/ui/       React application (pages/, components.tsx, nav.ts drives navigation and the checklist)
-db/migrations Postgres schema for Supabase
-tests/        engine.test.ts (42 tests), schema.test.ts (9 tests)
+server/       command list, transactional executor, state <-> rows mapping (framework-free; tested on PGlite)
+supabase/     Edge Function wrapper (not yet deployed)
+db/migrations Postgres schema and row-level security
+tests/        engine.test.ts (42 tests), server.test.ts (24 tests)
 docs/         ARCHITECTURE.md
 ```

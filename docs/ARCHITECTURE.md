@@ -30,7 +30,10 @@ The domain and AI layers import nothing from React or the browser, so they run u
 function. That is the intended migration path: the UI stops calling `store.transact` and calls an API that runs the same
 functions against Postgres inside a database transaction.
 
-Not built yet: integration services, background workers, object storage, a server-side authorization layer.
+The server layer now exists (`server/`): a closed command list, a transactional executor, and a state-to-rows mapping,
+tested on a local Postgres. It is not deployed, and the UI does not call it yet.
+
+Not built yet: integration services, background workers, object storage.
 
 ## Accounting transaction model
 
@@ -103,22 +106,45 @@ rules engine. Design constraints that hold for any provider:
 To add Claude: implement `AiProvider` in a server function, give the model tools that wrap `metrics.ts`,
 `projects.budgetReport`, etc., and require every figure in the reply to come from a tool result.
 
+## Server write path (server/)
+
+```
+browser ── POST {name, input} + JWT ──▶ Edge Function ──▶ executeCommand(db, {authUserId}, name, input)
+                                                            BEGIN
+                                                            who  = app_users where auth_user_id = JWT subject
+                                                            lock organizations row (one command at a time per tenant)
+                                                            before = loadState(org)          -- rows → engine State
+                                                            after  = engine function(before) -- same code as the browser demo
+                                                            persistChanges(before, after)    -- only changed rows
+                                                            COMMIT   (any refusal → ROLLBACK, nothing saved)
+browser ── SELECT via Supabase client ──▶ Postgres with row-level security (read-only)
+```
+
+- The client sends a command name and input. It never sends a user id, an organization id, or a row to write.
+- Commands are a fixed list (`server/commands.ts`). Unknown names and unexpected input fields are rejected.
+- Journal entries are inserted as drafts, then flipped to posted in a separate statement so the database trigger
+  re-checks balance, line count and period lock independently of the engine.
+- Journal entries and audit events are append-only in the mapping as well as in the database.
+- Known limit: the whole organization is loaded per command. Narrow this to the entities a command touches before data
+  volumes grow.
+
 ## Database schema (db/migrations)
 
-Implemented: `organizations`, `entities`, `entity_ownership`, `app_users`, `user_entity_access`, `accounts`,
-`journal_entries`, `journal_lines`, `vendors`, `bills`, `bill_approvals`, `bank_accounts`, `bank_transactions`,
-`audit_log`, view `trial_balance`. Composite foreign keys `(account_id, entity_id)` and `(entry_id, entity_id)` make
-cross-entity postings impossible at the database level.
+32 tables in three files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
+another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
+Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.
 
-Still to add before the server build reaches parity with the in-browser engine: `bill_lines`, `payments`, `customers`,
-`ar_invoices`, `ar_invoice_lines`, `receipts`, `receipt_applications`, `projects`, `cost_codes`, `budget_lines`,
-`budget_revisions`, `contracts`, `contract_lines`, `change_orders`, `loans`, `properties`, `approval_tiers`,
-`ai_recommendations`. Their shapes are the TypeScript interfaces in `src/domain/types.ts`.
+Database-level rules (all tested with the application bypassed): balanced posting, posted-entry immutability, period
+lock, idempotency key uniqueness, duplicate vendor invoice index, separation-of-duties trigger, one approval per person
+per bill, no overpayment, no payment before posting, one bank item per ledger line, append-only audit log, read-only
+row-level security with write privileges revoked.
 
 ## Roadmap
 
-1. **Server build (finishes Phase 1 properly):** apply migrations to Supabase; add the remaining tables; Supabase Auth with
-   MFA; server functions wrapping the domain modules; `SupabaseAdapter`; document storage for invoice files.
+1. **Server build (finishes Phase 1 properly):** schema, command layer and tests are done locally. Remaining: apply to
+   Supabase and deploy the function; Supabase Auth with MFA; switch the UI to commands + database reads; document
+   storage for invoice files.
 2. **Phase 2:** construction draws (eligibility, draw packages, lender templates), lien waivers, retainage release,
    forecast overrides, PO matching.
 3. **Phase 3:** fixed assets and depreciation, CIP capitalization and transfers, capitalized interest, recurring and
