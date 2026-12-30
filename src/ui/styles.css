@@ -119,3 +119,17 @@ ul.plain { margin: 0; padding-left: 16px; } ul.plain li { margin: 2px 0; }
   .app { grid-template-columns: 1fr; } .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 40; box-shadow: 0 0 40px rgba(0, 0, 0, .3); }
   .app.collapsed .sidebar { display: none; } .g2, .g3, .g4 { grid-template-columns: 1fr; } .content { padding: 12px; }
 }
+
+/* Print view of the lender form: a plain white sheet over the app; when printing, only the sheet is printed. */
+.print-sheet { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #fff; color: #111; padding: 24px 28px; font-size: 12px; }
+.print-sheet table { width: 100%; border-collapse: collapse; }
+.print-sheet th, .print-sheet td { border: 1px solid #999; padding: 3px 6px; color: #111; background: #fff; }
+.print-sheet th { text-align: left; font-size: 10.5px; text-transform: none; letter-spacing: 0; }
+.print-sheet .num { text-align: right; } .print-sheet .muted { color: #444; }
+.print-sheet tr.section td, .print-sheet tr.subtotal td, .print-sheet tfoot td { font-weight: 600; background: #f1f1f1; }
+@media print {
+  body * { visibility: hidden !important; }
+  .print-sheet, .print-sheet * { visibility: visible !important; }
+  .print-sheet { position: absolute; inset: auto; left: 0; top: 0; width: 100%; overflow: visible; padding: 0; }
+  .print-sheet .print-hide, .print-sheet .print-hide * { display: none !important; }
+}

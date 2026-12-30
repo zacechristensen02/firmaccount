@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 162 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 169 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests and 17 AP corrections tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests and 24 AP corrections tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -196,15 +196,15 @@ NOI, the Payson budget, forecast and variance are unchanged. Steps 4–6 moved n
 
 ## AP corrections and compliance (branch `ap-corrections`)
 
-Steps 1–3 of five are built. Steps 4–5 have not been started.
+All five steps are built.
 
 | Step | Status | Where |
 |---|---|---|
 | 1. Payment voids and reissues | **Done** | Accounts Payable → open a bill → Void; Reconciliation → Needs review |
 | 2. Vendor credit memos and back-charges | **Done** | Accounts Payable → Credits and back-charges |
 | 3. Compliance holds | **Done** | Accounting → Vendor Compliance; the payment form on a bill |
-| 4. Draw package in the standard lender layout | Not started | — |
-| 5. 1099 totals | Not started | — |
+| 4. Draw package in the lender layout | **Done** | Development → Construction Draws → open a draw → Lender form |
+| 5. 1099 totals | **Done** | Reporting → 1099 Vendor Totals |
 
 What works:
 - Void: a controller voids a payment with a reason and date. The exact reverse of the payment entry is posted, the bill
@@ -221,6 +221,14 @@ What works:
   contract, checked against the payment date). Each rule is off, warn or block. Warn needs an acknowledgement; block needs
   a controller's override with a reason. Both are recorded on the payment and in the audit log. The Vendor Compliance page
   lists what is missing, expired, or expiring within 30 days.
+- Lender form: any draw shown as an application-for-payment summary (nine numbered lines, plus the loan and equity split)
+  and a continuation sheet by schedule-of-values line: scheduled value, previous applications, this period, stored
+  materials, total completed, percent, balance to finish, retainage. Six totals are compared with the existing draw
+  package and shown as "ties"; tests hold them equal for every demo draw, for a draw with costs outside contracts, and
+  after a void and a back-charge. Copy as CSV, and a print view that prints only the sheet.
+- 1099 totals: payments by 1099 vendor and paying entity for a calendar year, by payment date, leaving out voided payments,
+  with a missing W-9 flag, an optional minimum-total filter, and CSV copy.
+- Steps 4 and 5 are read-only views: no new commands, tables or migrations.
 - Eight new commands (70 in total), in demo mode and database mode; migration 0009.
 
 Limits of what was built:
@@ -231,6 +239,13 @@ Limits of what was built:
 - Insurance is one expiry date per vendor: no policy types, limits, or additional-insured checks.
 - Compliance rules apply to the whole organization, not per entity, project or vendor.
 - The rule in force when a payment is made is what counts; changing a rule later does not revisit earlier payments.
+- Lender form: a generic layout, not any organization's official form; not signed or certified. Stored materials are not
+  tracked (always zero). Vendor credits and back-charges are not part of a draw and do not appear. Scheduled values for
+  costs outside contracts are taken from the budget. No PDF or Excel file is produced. Printing relies on the browser's
+  own Print command, which may not isolate the sheet inside an embedded preview.
+- **1099 totals are a working report, not tax advice, and not reviewed by a CPA.** They do not decide who must receive a
+  form, apply any reporting threshold, separate payment types, exclude card payments or corporations, or produce or file
+  a form. A voided payment is left out even if it was voided in a later year.
 
 Demo data: Freedom's December utilities check is voided and reissued; a $600 insurance credit memo is approved and applied
 at Geneva; a $12,000 back-charge to the general contractor is approved by the project manager and waits for the

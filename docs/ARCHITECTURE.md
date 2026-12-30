@@ -125,6 +125,8 @@ General accounting practice; not reviewed by a CPA. Book figures only.
   moves value between the credit and a bill, so the Accounts Payable tie-out is "open bills less unapplied credits".
 - **Back-charge**: contract summaries, the cost report's billed-on-contract and the retainage position each subtract
   approved credits coded to the contract, so they are derived, not stored.
+- **Lender form and 1099 totals** (`domain/lenderForm.ts`): two pure read functions. The form rebuilds the draw by
+  schedule-of-values line from the draw's invoices and returns `ties`, six comparisons against `drawPackage`.
 - **Compliance**: `complianceIssues(vendor, date)` is the single check used by the payment engine, the payment form and
   the compliance page, so they cannot disagree.
 

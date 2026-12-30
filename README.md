@@ -17,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 162 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (17), server and database (24), database mode in the browser (8)
+npm test           # 169 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (24), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -74,6 +74,11 @@ Phase 2, using the demo data on Payson Flex Industrial:
     bill; or enter a credit memo as Avery and approve it as someone else.
 22. **Accounting → Vendor Compliance** — see who is on hold. Open Clearview Janitorial's December bill: payment is blocked
     until the W-9 is marked received or a controller overrides with a reason.
+23. **Development → Construction Draws → open a draw → Lender form** — the draw as an application summary and continuation
+    sheet, with a badge showing it ties to the draw package. **Copy as CSV**, or **Print view** and then your browser's
+    Print command.
+24. **Reporting → 1099 Vendor Totals** — payments by 1099 vendor and paying entity for the year. A working report, not tax
+    advice.
 
 Phase 3 follows general accounting practice. It has not been reviewed by a CPA and makes no claim of GAAP or tax compliance.
 

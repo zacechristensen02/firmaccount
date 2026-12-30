@@ -10,6 +10,7 @@ import type { Draw, ID } from '../../domain/types';
 import { billWaiverCheck, releaseWaiverCheck } from '../../domain/waivers';
 import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs, toCsv } from '../components';
 import { useCtx } from '../ctx';
+import { LenderForm } from './apx';
 import { JeView } from './ledger';
 
 const M = ({ v }: { v: number }) => <Money v={v} cents={false} />;
@@ -247,7 +248,7 @@ function packageCsv(p: DrawPackage, vendorOf: (id: ID) => string): string {
 
 function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdit: () => void }) {
   const { s, me, run, go, asOf, toast } = useCtx();
-  const [tab, setTab] = useState<'summary' | 'bva' | 'sov' | 'invoices' | 'cos' | 'review'>('summary');
+  const [tab, setTab] = useState<'summary' | 'bva' | 'sov' | 'invoices' | 'cos' | 'lender' | 'review'>('summary');
   const [ack, setAck] = useState(false); const [date, setDate] = useState(asOf); const [why, setWhy] = useState(''); const [je, setJe] = useState<ID | null>(null);
   const d = s.draws.find((x) => x.id === id);
   if (!d) return null;
@@ -258,7 +259,7 @@ function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdi
   return (
     <Modal wide title={<>Draw #{d.number} · {p.project.name} <Badge tone={TONE[d.status]}>{STEP[d.status]}</Badge></>} onClose={onClose}>
       {d.status !== 'void' && <div className="row small">{steps.map((st, i) => <span key={st} className={steps.indexOf(d.status) >= i ? '' : 'faint'}>{i > 0 && '→ '}<strong>{STEP[st]}</strong>{st === 'submitted' && d.submittedBy ? ` (${name(d.submittedBy)})` : st === 'lender_approved' && d.lenderApprovedDate ? ` (${d.lenderApprovedDate})` : st === 'funded' && d.fundedDate ? ` (${d.fundedDate})` : ''}</span>)}</div>}
-      <div className="row"><Tabs value={tab} onChange={setTab} tabs={[['summary', 'Draw summary'], ['bva', 'Budget vs. actual'], ['sov', 'Schedule of values'], ['invoices', `Invoices and waivers (${p.invoices.length})`], ['cos', `Change orders (${p.changeOrders.length})`], ['review', `Agent review (${review.findings.length})`]]} />
+      <div className="row"><Tabs value={tab} onChange={setTab} tabs={[['summary', 'Draw summary'], ['bva', 'Budget vs. actual'], ['sov', 'Schedule of values'], ['invoices', `Invoices and waivers (${p.invoices.length})`], ['cos', `Change orders (${p.changeOrders.length})`], ['lender', 'Lender form'], ['review', `Agent review (${review.findings.length})`]]} />
         <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => navigator.clipboard.writeText(packageCsv(p, (v) => s.vendors.find((x) => x.id === v)?.name ?? '')).then(() => toast('Whole draw package copied as CSV — paste into Excel or Sheets'), () => toast('Clipboard is not available in this view', 'error'))}>Copy package as CSV</button></div>
       {tab === 'summary' && <div className="grid g2">
         <div><h3>This draw</h3><table><tbody>
@@ -282,6 +283,7 @@ function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdi
       {tab === 'invoices' && <Table rows={p.invoices} onRow={(i) => { onClose(); go('ap-inbox', { bill: i.bill.id }); }} empty="This draw has no invoices." cols={[{ header: 'Vendor', cell: (i) => i.vendor }, { header: 'Invoice', cell: (i) => i.bill.invoiceNumber }, { header: 'Date', cell: (i) => i.bill.invoiceDate },
         { header: 'Gross', num: true, cell: (i) => fmt(i.gross) }, { header: 'Retainage', num: true, cell: (i) => (i.retainage ? fmt(-i.retainage) : '') }, { header: 'Net in draw', num: true, cell: (i) => fmt(i.net), foot: fmt(p.total) },
         { header: 'Paid?', cell: (i) => (i.open === 0 ? <Badge tone="ok">paid</Badge> : <span className="muted small">{fmt(i.open)} open</span>) }, { header: 'Lien waiver', cell: (i) => <Badge tone={i.waiver === 'Received' ? 'ok' : i.waiver === 'Not required' ? undefined : 'warn'}>{i.waiver}</Badge> }]} />}
+      {tab === 'lender' && <LenderForm drawId={id} />}
       {tab === 'review' && <div className="grid" style={{ gap: 8 }}>
         <div className="row"><Badge>rules engine · no LLM</Badge><span className="muted small">The agent compares this draw with the project's own records. It reports; it cannot submit, approve or fund anything.</span></div>
         <Table rows={review.findings} empty="No mismatches found between this draw and the project records." onRow={(x) => { if (x.ref) { onClose(); go(x.ref.page, x.ref.params); } }} cols={[

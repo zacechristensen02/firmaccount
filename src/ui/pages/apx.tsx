@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { complianceIssues, creditUnapplied, openBalance, ruleMode } from '../../domain/ap';
 import { clearedItem, complianceReport, creditApprovalBlocker, creditPendingRoles } from '../../domain/apCorrections';
+import { lenderApplication, vendor1099Totals, type LenderApplication } from '../../domain/lenderForm';
 import { fmt, toCents } from '../../domain/money';
 import type { ComplianceMode, ID, Payment, VendorCredit } from '../../domain/types';
-import { Badge, Card, Field, Modal, PageHead, Status, Table } from '../components';
+import { Badge, Card, CopyCsv, Field, Modal, PageHead, Status, Table, toCsv } from '../components';
 import { useCtx } from '../ctx';
 import { JeView } from './ledger';
 
@@ -187,5 +188,90 @@ export function BankReviewItems({ bankId }: { bankId: ID }) {
         { header: '', cell: (t) => <div className="row"><input value={note[t.id] ?? ''} onChange={(e) => setNote({ ...note, [t.id]: e.target.value })} placeholder="How it was resolved" style={{ width: 200 }} aria-label="How it was resolved" />
           <button className="btn sm" disabled={!can('controller') || !(note[t.id] ?? '').trim()} title={can('controller') ? '' : 'Controller role required'} onClick={() => run('bank.resolveReview', { txnId: t.id, note: note[t.id] }, 'Marked resolved')}>Mark resolved</button></div> }]} />
     </Card>
+  );
+}
+
+// ------------------------------------------------------------------ Draw request in the lender layout (a tab on a draw)
+const pctText = (v: number) => `${(v * 100).toFixed(1)}%`;
+function formCsv(f: LenderApplication): string {
+  const d = (c: number) => c / 100, m = f.summary;
+  return [`Application for payment — ${f.project.name} — draw #${f.draw.number} dated ${f.draw.date}\n` + toCsv(['Line', 'Amount'], [['1. Original scheduled value', d(m.originalScheduled)], ['2. Net change by approved change orders', d(m.changeOrders)], ['3. Scheduled value to date', d(m.scheduled)],
+      ['4. Total completed and stored to date', d(m.completed)], ['5a. Retainage withheld on completed work', d(m.retainageOnWork)], ['5b. Less retainage released', d(m.retainageReleased)], ['5. Retainage held', d(m.retainageHeld)],
+      ['6. Total earned less retainage', d(m.earnedLessRetainage)], ['7. Less previous applications', d(m.previousApplications)], ['8. Current payment due', d(m.currentDue)], ['9. Balance to finish, including retainage', d(m.balanceToFinish)],
+      ['Requested from loan', d(f.loanAmount)], ['Paid from equity', d(f.equityAmount)]]),
+    'Continuation sheet\n' + toCsv(['Section', 'Item', 'Description', 'Scheduled value', 'Previous applications', 'This period', 'Stored materials', 'Total completed and stored', 'Percent', 'Balance to finish', 'Retainage'],
+      [...f.rows.map((r) => [r.section, r.item, r.description, d(r.scheduled), d(r.previous), d(r.current), d(r.stored), d(r.completed), +(r.pct * 100).toFixed(1), d(r.balance), d(r.retainage)]),
+        ['Total', '', '', d(f.totals.scheduled), d(f.totals.previous), d(f.totals.current), 0, d(f.totals.completed), +(f.totals.pct * 100).toFixed(1), d(f.totals.balance), d(f.totals.retainage)]])].join('\n');
+}
+function FormSheet({ f }: { f: LenderApplication }) {
+  const m = f.summary, sections = [...new Set(f.rows.map((r) => r.section))];
+  const line = (n: string, label: string, v: number, strong = false) => <tr key={n} className={strong ? 'subtotal' : ''}><td style={{ width: 32 }}>{n}</td><td>{label}</td><td className="num">{fmt(v)}</td></tr>;
+  return (<>
+    <h3 style={{ margin: '0 0 2px' }}>Application for payment</h3>
+    <div className="muted small" style={{ marginBottom: 8 }}>{f.project.name} · draw #{f.draw.number} · dated {f.draw.date} · lender: {f.lender}</div>
+    <div className="table-wrap"><table><tbody>
+      {line('1', 'Original scheduled value', m.originalScheduled)}{line('2', 'Net change by approved change orders', m.changeOrders)}{line('3', 'Scheduled value to date (1 + 2)', m.scheduled, true)}
+      {line('4', 'Total completed and stored to date', m.completed)}{line('5a', 'Retainage withheld on completed work', m.retainageOnWork)}{line('5b', 'Less retainage released', -m.retainageReleased)}{line('5', 'Retainage held (5a − 5b)', m.retainageHeld)}
+      {line('6', 'Total earned less retainage (4 − 5)', m.earnedLessRetainage, true)}{line('7', 'Less previous applications', -m.previousApplications)}{line('8', 'Current payment due (6 − 7)', m.currentDue, true)}
+      {line('9', 'Balance to finish, including retainage (3 − 6)', m.balanceToFinish)}{line('', 'Of the current payment: requested from the loan', f.loanAmount)}{line('', 'Of the current payment: paid from equity', f.equityAmount)}
+    </tbody></table></div>
+    <h3 style={{ margin: '14px 0 6px' }}>Continuation sheet</h3>
+    <div className="table-wrap"><table><thead><tr><th>Item</th><th>Description of work</th><th className="num">Scheduled value</th><th className="num">Previous applications</th><th className="num">This period</th><th className="num">Stored materials</th><th className="num">Total completed and stored</th><th className="num">%</th><th className="num">Balance to finish</th><th className="num">Retainage</th></tr></thead><tbody>
+      {sections.map((sec) => { const rs = f.rows.filter((r) => r.section === sec), t = (k: 'scheduled' | 'previous' | 'current' | 'completed' | 'balance' | 'retainage') => rs.reduce((a, r) => a + r[k], 0);
+        return [<tr key={sec} className="section"><td colSpan={10}>{sec}</td></tr>,
+          ...rs.map((r) => <tr key={sec + r.item}><td className="mono">{r.item}</td><td>{r.description}</td><td className="num">{fmt(r.scheduled)}</td><td className="num">{fmt(r.previous)}</td><td className="num">{fmt(r.current)}</td><td className="num">{fmt(r.stored)}</td><td className="num">{fmt(r.completed)}</td><td className="num">{pctText(r.pct)}</td><td className="num">{fmt(r.balance)}</td><td className="num">{fmt(r.retainage)}</td></tr>),
+          <tr key={sec + 'sub'} className="subtotal"><td /><td>Subtotal</td><td className="num">{fmt(t('scheduled'))}</td><td className="num">{fmt(t('previous'))}</td><td className="num">{fmt(t('current'))}</td><td className="num">{fmt(0)}</td><td className="num">{fmt(t('completed'))}</td><td className="num">{pctText(t('scheduled') ? t('completed') / t('scheduled') : 0)}</td><td className="num">{fmt(t('balance'))}</td><td className="num">{fmt(t('retainage'))}</td></tr>]; })}
+    </tbody><tfoot><tr><td /><td>Total</td><td className="num">{fmt(f.totals.scheduled)}</td><td className="num">{fmt(f.totals.previous)}</td><td className="num">{fmt(f.totals.current)}</td><td className="num">{fmt(0)}</td><td className="num">{fmt(f.totals.completed)}</td><td className="num">{pctText(f.totals.pct)}</td><td className="num">{fmt(f.totals.balance)}</td><td className="num">{fmt(f.totals.retainage)}</td></tr></tfoot></table></div>
+  </>);
+}
+export function LenderForm({ drawId }: { drawId: ID }) {
+  const { s, toast } = useCtx(); const [print, setPrint] = useState(false);
+  const f = lenderApplication(s, drawId), ok = f.ties.every((t) => t.ok);
+  return (
+    <div className="grid" style={{ gap: 8 }}>
+      <div className="row">{ok ? <Badge tone="ok">Ties to the draw package</Badge> : <Badge tone="bad">Does not tie to the draw package</Badge>}
+        <span className="muted small">{f.ties.map((t) => `${t.label} ${fmt(t.form)}`).join(' · ')}</span>
+        <span style={{ marginLeft: 'auto' }} className="row"><button className="btn sm" onClick={() => navigator.clipboard.writeText(formCsv(f)).then(() => toast('Lender form copied as CSV — paste into Excel or Sheets'), () => toast('Clipboard is not available in this view', 'error'))}>Copy as CSV</button>
+          <button className="btn sm" onClick={() => setPrint(true)}>Print view</button></span></div>
+      {!ok && <div className="note warn">{f.ties.filter((t) => !t.ok).map((t) => <div key={t.label}>{t.label}: this form {fmt(t.form)}, draw package {fmt(t.drawPackage)}</div>)}</div>}
+      <FormSheet f={f} />
+      <p className="muted small" style={{ margin: 0 }}>The same draw as the other tabs, laid out as an application summary and a continuation sheet by schedule-of-values line. Scheduled values are contract lines plus approved change orders; costs not under a contract use the budget left for that cost code. Stored materials are not tracked and show as zero. Vendor credits and back-charges are not part of a draw and do not appear here. This is a generic layout, not any organization’s official form, and it is not signed or certified.</p>
+      {print && <div className="print-sheet" role="dialog" aria-label="Print view">
+        <div className="row print-hide" style={{ marginBottom: 12 }}><button className="btn" onClick={() => setPrint(false)}>Close print view</button><span className="muted small">Use your browser’s Print command (Ctrl or ⌘ + P). Only this sheet prints. Landscape fits best. Inside an embedded preview the browser may print the surrounding page instead; open the app in its own tab or use the downloaded file.</span></div>
+        <FormSheet f={f} />
+        <p className="small" style={{ marginTop: 10 }}>Fictional demonstration data. Prepared from the accounting records on {f.draw.date}; not signed or certified.</p>
+      </div>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ 1099 working totals
+export function Vendor1099() {
+  const { s, scope, asOf, toast } = useCtx();
+  const [year, setYear] = useState(Number(asOf.slice(0, 4))); const [all, setAll] = useState(false); const [min, setMin] = useState('');
+  const floor = parse(min) ?? 0, every = vendor1099Totals(s, scope, year, { all }), rows = every.filter((r) => r.paid >= floor);
+  const byVendor = new Map<ID, number>(); for (const r of every) byVendor.set(r.vendorId, (byVendor.get(r.vendorId) ?? 0) + r.paid);
+  return (
+    <div className="grid">
+      <PageHead title="1099 Vendor Totals" sub="Payments recorded to each 1099 vendor, by the entity that paid, for one calendar year. A working report to hand to whoever prepares the forms.">
+        <CopyCsv toast={toast} header={['Vendor', 'Paying entity', '1099 vendor', 'W-9 on file', 'Payments', 'Total paid', 'Voided payments left out', 'Voided amount left out']} rows={rows.map((r) => [r.vendor, r.entity, r.is1099 ? 'yes' : 'no', r.w9OnFile ? 'yes' : 'no', r.payments, r.paid / 100, r.voidedPayments, r.voided / 100])} />
+      </PageHead>
+      <div className="card pad form-grid">
+        <Field label="Calendar year"><input type="number" value={year} min={2000} max={2200} onChange={(e) => setYear(Number(e.target.value) || year)} /></Field>
+        <Field label="Only show totals of at least (optional)"><input value={min} onChange={(e) => setMin(e.target.value)} placeholder="0.00" inputMode="decimal" /></Field>
+        <label className="row"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Include vendors not marked as 1099 vendors</label>
+      </div>
+      <Card>
+        <Table rows={rows} rowKey={(r) => r.vendorId + r.entityId} empty={`No payments to ${all ? '' : '1099 '}vendors dated in ${year} in this scope.`} cols={[
+          { header: 'Vendor', cell: (r) => <>{r.vendor}{!r.is1099 && <> <Badge>not a 1099 vendor</Badge></>}<div className="muted small">All entities in scope: {fmt(byVendor.get(r.vendorId) ?? 0)}</div></> },
+          { header: 'Paying entity', cell: (r) => r.entity },
+          { header: 'W-9', cell: (r) => (r.w9OnFile ? <Badge tone="ok">on file</Badge> : <Badge tone="bad">missing</Badge>) },
+          { header: 'Payments', num: true, cell: (r) => r.payments },
+          { header: 'Total paid', num: true, cell: (r) => <strong>{fmt(r.paid)}</strong>, foot: fmt(rows.reduce((a, r) => a + r.paid, 0)) },
+          { header: 'Voided, left out', num: true, cell: (r) => (r.voidedPayments ? `${r.voidedPayments} · ${fmt(r.voided)}` : '') },
+        ]} />
+        <p className="muted small" style={{ padding: '0 14px 10px' }}><strong>A working report, not tax advice, and not reviewed by a CPA.</strong> It totals payments recorded here by payment date. A voided payment is left out whenever it was voided. Vendor credits applied to bills are not payments. It does not decide who must receive a form, apply any reporting threshold, separate payment types or boxes, exclude card payments or corporations, or produce or file any form. The 1099 flag and W-9 status are whatever was entered on the vendor. Payments are simulated in this build.</p>
+      </Card>
+    </div>
   );
 }
