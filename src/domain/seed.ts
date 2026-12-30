@@ -5,7 +5,7 @@ import { approveBill, createBill, createVendor, payBill, pendingRoles, submitBil
 import { applyCredit, approveCredit, createCredit, setComplianceRule, voidPayment } from './apCorrections';
 import { createCustomer, createInvoice, receivePayment } from './ar';
 import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
-import { approveBudgetTransfer, convertPotential, proposeBudgetTransfer, raisePotential } from './commitments';
+import { approveBudgetTransfer, convertPotential, markBoughtOut, proposeBudgetTransfer, raisePotential } from './commitments';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -195,6 +195,11 @@ export function seedState(): State {
   app(3, '2026-10-31', [['03-100', 230000], ['04-100', 620000], ['03-200', 80000], ['04-200', 210000]], 'paid');
   app(4, '2026-11-30', [['04-100', 330000], ['04-200', 430000], ['04-300', 520000]], 'approved');
   app(5, '2026-12-20', [['04-300', 610000], ['04-200', 180000], ['03-100', 60000]], 'awaiting');
+  // The contractor has billed the rock excavation before its change order exists. Excavation is already 100% billed, so this
+  // overbills its schedule-of-values line and cannot be approved without a controller's override.
+  bill({ entityId: P, vendorId: V.gc, invoiceNumber: 'RB-ROCK-01', invoiceDate: '2026-12-28', description: 'Rock excavation and haul-off — billed ahead of a change order', retainageBps: 500, lines: [dev(payson, '03-300', 15000, 'Rock excavation at footing line F', gc)] }, 'awaiting');
+  // Buyout: every cost code under contract is marked fully bought out except landscaping, where a second award is still expected.
+  for (const c of ['02-100', '02-200', '03-100', '03-200', '03-300', '04-100', '04-200', '04-300', '05-100', '06-100', '06-200', '06-300', '06-400']) markBoughtOut(s, morgan, { projectId: payson, costCodeId: cc(c), complete: true });
   // Construction draws: each gathers approved invoices; the lender funds part and equity covers the rest.
   // Funding posts Dr Cash / Cr Construction Loan Payable through the draw workflow (no manual journal entries).
   const inv = (n: string) => s.bills.find((b) => b.invoiceNumber === n)!.id;

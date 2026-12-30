@@ -8,6 +8,7 @@ import type { Bill, BillStatus, ID, Payment } from '../../domain/types';
 import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs } from '../components';
 import { useCtx } from '../ctx';
 import { complianceReady, CompliancePrompt, PaymentRow, VendorCredits } from './apx';
+import { SovPanel, sovBlocked } from './commit';
 import { JeView } from './ledger';
 
 const STATUSES: BillStatus[] = ['received', 'processing', 'needs_review', 'awaiting_approval', 'approved', 'scheduled', 'paid', 'disputed', 'rejected'];
@@ -148,7 +149,8 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
       <div className="card pad" style={{ background: 'var(--surface-2)' }}>
         <h3>Actions for {me.name} ({me.roles.join(', ')})</h3>
         {(b.status === 'needs_review' || b.status === 'disputed') && <div className="row"><button className="btn primary" onClick={() => run('bill.submit', { billId: b.id }, 'Submitted for approval')}>Submit for approval</button><span className="muted small">Routes to: {b.requiredRoles.join(' + ')}</span></div>}
-        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker} onClick={() => run('bill.approve', { billId: b.id }, 'Approval recorded')}>Approve</button>{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
+        <SovPanel bill={b} />
+        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker || sovBlocked(s, b)} onClick={() => run('bill.approve', { billId: b.id }, 'Approval recorded')}>Approve</button>{!blocker && sovBlocked(s, b) && <span className="muted small">Blocked by the schedule-of-values check above</span>}{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
         {!b.jeId && b.status !== 'rejected' && <div className="row" style={{ marginTop: 8 }}><input placeholder="Reason (required to reject or dispute)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
           <button className="btn" onClick={() => run('bill.reject', { billId: b.id, reason, as: 'disputed' }, 'Marked disputed')}>Dispute</button><button className="btn danger" onClick={() => run('bill.reject', { billId: b.id, reason }, 'Bill rejected')}>Reject</button></div>}
         {(b.status === 'approved' || b.status === 'scheduled') && <>

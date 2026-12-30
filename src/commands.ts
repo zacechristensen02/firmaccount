@@ -1,11 +1,11 @@
 // The complete list of state-changing operations the server accepts. Each command names one engine function;
 // there is no generic "write a row" command. Inputs are shape-checked here and rule-checked by the engine.
 import { createEntity, setApprovalTiers, updateUserAccess } from './domain/admin';
-import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank } from './domain/ap';
+import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBill, submitBill, verifyVendorBank, overrideSovLine } from './domain/ap';
 import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
 import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
-import { approveBudgetTransfer, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
+import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
@@ -57,6 +57,7 @@ export const COMMANDS: Record<string, Command> = {
     run: (s, a, i) => { const { submit, ...input } = i; const b = createBill(s, a, input as any); if (submit) submitBill(s, a, b.id); return b; } },
   'bill.submit': { shape: { billId: 's' }, run: (s, a, i) => submitBill(s, a, i.billId) },
   'bill.approve': { shape: { billId: 's' }, run: (s, a, i) => approveBill(s, a, i.billId) },
+  'bill.overrideLine': { shape: { billId: 's', reason: 's' }, run: (s, a, i) => overrideSovLine(s, a, i as any) },
   'bill.reject': { shape: { billId: 's', reason: 's', as: 's?' }, run: (s, a, i) => rejectBill(s, a, i.billId, i.reason, i.as === 'disputed' ? 'disputed' : 'rejected') },
   'bill.schedule': { shape: { billId: 's', date: 's' }, run: (s, a, i) => scheduleBill(s, a, i.billId, i.date) },
   'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's', acknowledgeMissingWaiver: 'b?', acknowledgeCompliance: 'b?', complianceOverrideReason: 's?' }, run: (s, a, i) => payBill(s, a, i as any) },
@@ -125,6 +126,7 @@ export const COMMANDS: Record<string, Command> = {
   'budget.transfer': { shape: { projectId: 's', fromCostCodeId: 's', toCostCodeId: 's', amount: 'i', date: 's', reason: 's' }, run: (s, a, i) => proposeBudgetTransfer(s, a, i as any) },
   'budget.approveTransfer': { shape: { transferId: 's' }, run: (s, a, i) => approveBudgetTransfer(s, a, i as any) },
   'budget.rejectTransfer': { shape: { transferId: 's', reason: 's' }, run: (s, a, i) => rejectBudgetTransfer(s, a, i as any) },
+  'budget.markBoughtOut': { shape: { projectId: 's', costCodeId: 's', complete: 'b' }, run: (s, a, i) => markBoughtOut(s, a, i as any) },
   'project.setContingencyAlert': { shape: { projectId: 's', bps: 'i' }, run: (s, a, i) => setContingencyAlert(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },

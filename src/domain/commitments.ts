@@ -73,6 +73,40 @@ export function exposureSummary(s: State, projectId: ID): ExposureSummary {
   return { open: openItems, total: openItems.reduce((a, x) => a + x.amount, 0), byLikelihood: by, forecast: t.forecastAtCompletion, forecastWithExposure: t.forecastWithExposure, budget: t.revisedBudget };
 }
 
+// ---------------------------------------------------------------- Buyout
+export interface BuyoutRow { costCode: CostCode; budget: Cents; /** contract values at award */ originalAward: Cents; approvedChanges: Cents; /** originalAward + approvedChanges */ awarded: Cents; contracts: string[];
+  status: 'full' | 'partial' | 'none' | 'not_applicable'; /** budget − awarded once fully bought out; also shown when awards already exceed budget */ savings: Cents; /** budget not yet under contract, still exposed to pricing */ unbought: Cents; markedBy?: ID; markedAt?: string }
+export interface BuyoutReport { rows: BuyoutRow[]; totals: { budget: Cents; awarded: Cents; savings: Cents; overruns: Cents; net: Cents; unbought: Cents; boughtOutBudget: Cents }; counts: Record<BuyoutRow['status'], number> }
+/**
+ * Budget against awarded contract value by cost code. A cost code is "fully bought out" only when a person marks it so,
+ * because the system cannot know whether another contract is still coming. Land, financing and contingency are not
+ * bought through contracts and are left out unless something was awarded on them.
+ */
+export function buyoutReport(s: State, projectId: ID): BuyoutReport {
+  const rep = budgetReport(s, projectId), contracts = s.contracts.filter((c) => c.projectId === projectId && c.status !== 'draft');
+  const rows = rep.rows.map((r): BuyoutRow => {
+    const bl = s.budgetLines.find((b) => b.projectId === projectId && b.costCodeId === r.costCode.id), awarded = r.revisedCommitments;
+    const buyable = r.costCode.category === 'hard' || r.costCode.category === 'soft';
+    const status: BuyoutRow['status'] = awarded === 0 ? (buyable ? 'none' : 'not_applicable') : bl?.buyoutComplete ? 'full' : 'partial';
+    return { costCode: r.costCode, budget: r.revisedBudget, originalAward: r.originalCommitments, approvedChanges: r.approvedCOs, awarded, contracts: contracts.filter((c) => c.lines.some((l) => l.costCodeId === r.costCode.id)).map((c) => c.number), status,
+      savings: status === 'full' || awarded > r.revisedBudget ? r.revisedBudget - awarded : 0, unbought: status === 'partial' || status === 'none' ? Math.max(0, r.revisedBudget - awarded) : 0, markedBy: bl?.buyoutBy, markedAt: bl?.buyoutAt };
+  });
+  const sum = (f: (r: BuyoutRow) => Cents) => rows.reduce((a, r) => a + f(r), 0), counts = { full: 0, partial: 0, none: 0, not_applicable: 0 };
+  for (const r of rows) counts[r.status]++;
+  const savings = sum((r) => Math.max(0, r.savings)), overruns = sum((r) => Math.max(0, -r.savings));
+  return { rows, counts, totals: { budget: sum((r) => (r.status === 'not_applicable' ? 0 : r.budget)), awarded: sum((r) => r.awarded), savings, overruns, net: savings - overruns, unbought: sum((r) => r.unbought), boughtOutBudget: sum((r) => (r.status === 'full' ? r.budget : 0)) } };
+}
+export function markBoughtOut(s: State, actor: User, input: { projectId: ID; costCodeId: ID; complete: boolean }): void {
+  const p = project(s, input.projectId);
+  assertAccess(actor, p.entityId); assertRole(actor, 'mark cost codes bought out', 'pm', 'controller', 'executive');
+  const r = budgetReport(s, p.id).rows.find((x) => x.costCode.id === input.costCodeId), c = code(s, input.costCodeId);
+  if (input.complete && !(r && r.revisedCommitments > 0)) fail('nothing_awarded', `${c.code} ${c.name} has no awarded contract value yet`);
+  const bl = line(s, p.id, c.id);
+  if (!!bl.buyoutComplete === input.complete) fail('bad_status', input.complete ? 'This cost code is already marked fully bought out' : 'This cost code is not marked bought out');
+  if (input.complete) { bl.buyoutComplete = true; bl.buyoutBy = actor.id; bl.buyoutAt = new Date().toISOString(); } else { delete bl.buyoutComplete; delete bl.buyoutBy; delete bl.buyoutAt; }
+  audit(s, actor.id, 'budget.buyout', `${p.name} ${c.code} ${c.name}: ${input.complete ? `marked fully bought out at ${fmt(r!.revisedCommitments)} against a budget of ${fmt(r!.revisedBudget)}` : 'reopened for further awards'}`, { entityId: p.entityId, ref: bl.id });
+}
+
 // ---------------------------------------------------------------- Budget transfers
 /** Budget on a cost code that could be moved elsewhere: revised budget less what is committed or spent, less transfers out already waiting. */
 export function transferable(s: State, projectId: ID, costCodeId: ID, excludeTransferId?: ID): { budget: Cents; floor: Cents; pendingOut: Cents; available: Cents } {

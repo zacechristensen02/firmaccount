@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 183 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 191 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests and 14 commitment control tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests and 22 commitment control tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -258,7 +258,7 @@ posted).
 
 ## Commitment and budget control (branch `commitment-control`)
 
-Steps 1–3 of five are built. Steps 4–5 have not been started.
+All five steps are built.
 
 **These are budget and planning records. None of them posts to the general ledger or changes a financial statement.**
 
@@ -267,8 +267,8 @@ Steps 1–3 of five are built. Steps 4–5 have not been started.
 | 1. Potential change orders | **Done** | Development → Potential Change Orders; Project Forecasting |
 | 2. Budget transfers | **Done** | Development → Budget Transfers |
 | 3. Contingency drawdown | **Done** | Development → Budget Transfers → Contingency |
-| 4. Buyout tracking | Not started | — |
-| 5. Schedule-of-values line control | Not started | — |
+| 4. Buyout tracking | **Done** | Development → Buyout |
+| 5. Schedule-of-values line control | **Done** | Accounts Payable → open a bill awaiting approval |
 
 What works:
 - Potential change orders: a log per project with cost code, optional contract, estimate (negative for an expected
@@ -283,7 +283,14 @@ What works:
 - Contingency: starting amount, each transfer out with its reason and approver, transfers back in, anything charged
   directly, remaining, and remaining as a percent of forecast cost still to complete. An alert level per project
   (default 5%) flags the tab and the report when remaining falls below it.
-- Eight new commands (78 in total), in demo mode and database mode; migration 0010. The database checks when a save
+- Buyout: by cost code, revised budget against awarded value (contracts plus approved change orders), with savings or
+  overrun, status, and the unbought budget still exposed to pricing. A cost code is fully bought out only when a project
+  manager marks it; savings are counted only then, while an award above budget shows as an overrun immediately.
+- Schedule-of-values line control: for each contract line a bill draws on, the bill window shows line value with approved
+  change orders, billed before, approved back-charges, what is left, and this bill. A bill that goes past a line cannot
+  be approved by anyone until a controller records an override with a reason, which is kept on the bill and in the audit
+  log and cannot be edited. The override is not an approval. The existing contract-total flag is unchanged.
+- Ten new commands in this build (80 in total), in demo mode and database mode; migrations 0010 and 0011. The database checks when a save
   commits that every transfer is exactly two balancing revisions on its two cost codes.
 
 Limits of what was built:
@@ -296,12 +303,22 @@ Limits of what was built:
   separate owner, design or construction contingency.
 - The alert is a display flag. It does not block anything and sends no notification.
 - Budget revisions that change the project total still exist on Development Budgets and need only a controller or executive.
+- Buyout compares against the revised budget, so a contingency transfer into a cost code reduces its overrun. There is no
+  record of the budget as it stood on the award date, no bid comparison and no award workflow.
+- The line limit subtracts approved back-charges from what is left on a line, as specified. A back-charge also reduces
+  net billed on the contract elsewhere in the app, so the two views differ by design; confirm this is the treatment you want.
+- The line limit is enforced by the command engine. The database stores and protects the override but does not
+  recalculate the limit itself.
+- A bill coded to a contract for a cost code that is not on that contract's schedule of values is treated as overbilling a
+  line worth zero.
+- Review flags stored on a bill are from when it was entered; the schedule-of-values table in the bill window is live.
 
 Demo data: two open potential change orders ($28,000 medium, $64,000 low); CO-02 now starts as a potential change order
 that was converted; $18,000 moved from contingency to Utilities and approved; $45,000 from contingency to Site Work
-awaiting the controller.
+awaiting the controller; thirteen cost codes marked fully bought out and landscaping left partly bought out; one contractor
+invoice (RB-ROCK-01, $15,000 on Excavation, already 100% billed) awaiting approval that overbills its line.
 
-Demo figures that moved: Payson budget by cost code only. Utilities $420,000 → $438,000 and Contingency $500,000 →
+Demo figures that moved: Payson budget by cost code, and one more bill awaiting approval ($15,000, not posted). Utilities $420,000 → $438,000 and Contingency $500,000 →
 $482,000. Total budget ($14,020,000), forecast ($14,065,000), variance (−$45,000), commitments and every ledger balance
 are unchanged. Approving the waiting transfer brings the forecast to $14,020,000 and the variance to zero.
 

@@ -82,6 +82,7 @@ export function billFlags(s: State, b: Pick<Bill, 'id' | 'vendorId' | 'lines' | 
     if (l.projectId && l.costCodeId) byCode.set(`${l.projectId}|${l.costCodeId}`, (byCode.get(`${l.projectId}|${l.costCodeId}`) ?? 0) + l.amount);
   }
   const alreadyPosted = !!s.bills.find((x) => x.id === b.id)?.jeId;
+  if (!alreadyPosted) for (const x of sovLineCheck(s, b as Bill)) if (x.over > 0) flags.push(`Overbills schedule-of-values line ${x.contractNumber} ${x.costCode} by ${fmt(x.over)}`);
   for (const [cid, amt] of byContract) {
     const cs = contractSummary(s, cid), billedAfter = cs.billed + (alreadyPosted ? 0 : amt);
     if (billedAfter > cs.revised) flags.push(`Overbilling: contract ${cs.contract.number} would be billed ${fmt(billedAfter)} against a revised value of ${fmt(cs.revised)}`);
@@ -139,10 +140,46 @@ export function approvalBlocker(b: Bill, actor: User): string | null {
   return null;
 }
 
+export interface SovLineCheck { contractId: ID; contractNumber: string; costCodeId: ID; costCode: string; /** contract line plus approved change orders */ scheduled: Cents; billedBefore: Cents; backCharges: Cents;
+  /** scheduled − billed before − back-charges */ remaining: Cents; thisBill: Cents; /** how far this bill goes past the line; zero when it fits */ over: Cents }
+/**
+ * Each schedule-of-values line a bill draws on, with what is left on it. A line's remaining value is the contract line
+ * for that cost code plus approved change orders, less what earlier posted bills took, less approved back-charges.
+ * Retainage release bills bill no new work and are not checked.
+ */
+export function sovLineCheck(s: State, b: Pick<Bill, 'id' | 'lines' | 'kind'>): SovLineCheck[] {
+  if (b.kind === 'retainage_release') return [];
+  const mine = new Map<string, Cents>();
+  for (const l of b.lines) if (l.contractId && l.costCodeId) mine.set(`${l.contractId}|${l.costCodeId}`, (mine.get(`${l.contractId}|${l.costCodeId}`) ?? 0) + l.amount);
+  return [...mine].map(([key, thisBill]) => {
+    const [contractId, costCodeId] = key.split('|'), c = must(s.contracts.find((x) => x.id === contractId), 'Contract'), cc = s.costCodes.find((x) => x.id === costCodeId);
+    const scheduled = c.lines.filter((l) => l.costCodeId === costCodeId).reduce((a, l) => a + l.amount, 0) + s.changeOrders.filter((co) => co.contractId === contractId && co.costCodeId === costCodeId && co.status === 'approved').reduce((a, co) => a + co.amount, 0);
+    const on = (lines: { contractId?: ID; costCodeId?: ID; amount: Cents }[]) => lines.filter((l) => l.contractId === contractId && l.costCodeId === costCodeId).reduce((a, l) => a + l.amount, 0);
+    const billedBefore = s.bills.filter((o) => o.id !== b.id && o.jeId && o.kind !== 'retainage_release').reduce((a, o) => a + on(o.lines), 0);
+    const backCharges = s.vendorCredits.filter((v) => v.status === 'approved').reduce((a, v) => a + on(v.lines), 0);
+    const remaining = scheduled - billedBefore - backCharges;
+    return { contractId, contractNumber: c.number, costCodeId, costCode: cc ? `${cc.code} ${cc.name}` : costCodeId, scheduled, billedBefore, backCharges, remaining, thisBill, over: Math.max(0, thisBill - remaining) };
+  });
+}
+/** A controller lets a bill that overbills a schedule-of-values line go on to approval. The reason stays on the bill. */
+export function overrideSovLine(s: State, actor: User, input: { billId: ID; reason: string }): Bill {
+  const b = must(s.bills.find((x) => x.id === input.billId), 'Bill');
+  assertAccess(actor, b.entityId); assertRole(actor, 'override a schedule-of-values limit', 'controller');
+  if (b.jeId || b.status === 'rejected') fail('bad_status', 'This bill is no longer waiting for approval');
+  const over = sovLineCheck(s, b).filter((x) => x.over > 0);
+  if (!over.length) fail('nothing_to_override', 'This bill does not overbill any schedule-of-values line');
+  if (!input.reason.trim()) fail('reason_required', 'A reason is required');
+  b.sovOverrideReason = input.reason.trim(); b.sovOverrideBy = actor.id; b.sovOverrideAt = new Date().toISOString();
+  audit(s, actor.id, 'bill.sov_override', `SCHEDULE-OF-VALUES LIMIT OVERRIDDEN (${over.map((x) => `${x.contractNumber} ${x.costCode} over by ${fmt(x.over)}`).join('; ')}): ${b.sovOverrideReason}`, { entityId: b.entityId, ref: b.id });
+  return b;
+}
+
 export function approveBill(s: State, actor: User, billId: ID): Bill {
   const b = must(s.bills.find((x) => x.id === billId), 'Bill');
   const blocker = approvalBlocker(b, actor);
   if (blocker) fail('cannot_approve', blocker);
+  const over = b.sovOverrideReason ? [] : sovLineCheck(s, b).filter((x) => x.over > 0);
+  if (over.length) fail('line_overbilled', `${over.map((x) => `${x.contractNumber} ${x.costCode}: ${fmt(x.thisBill)} billed but only ${fmt(Math.max(0, x.remaining))} is left on the line (over by ${fmt(x.over)})`).join('; ')}. A controller must override with a reason before this bill can be approved.`);
   const role = pendingRoles(b).find((r) => actor.roles.includes(r))!;
   b.approvals.push({ role, userId: actor.id, at: new Date().toISOString() });
   audit(s, actor.id, 'bill.approve', `${role} approval`, { entityId: b.entityId, ref: b.id });

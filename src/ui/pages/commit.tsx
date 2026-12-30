@@ -1,9 +1,10 @@
 // Commitment and budget control screens: potential change orders, budget transfers, budget log and contingency.
 import { useState } from 'react';
-import { budgetLog, contingencyReport, exposureSummary, transferable } from '../../domain/commitments';
+import { sovLineCheck } from '../../domain/ap';
+import { budgetLog, buyoutReport, contingencyReport, exposureSummary, transferable } from '../../domain/commitments';
 import { fmt, toCents } from '../../domain/money';
 import { budgetReport } from '../../domain/projects';
-import type { ID, PotentialChange } from '../../domain/types';
+import type { Bill, ID, PotentialChange, State } from '../../domain/types';
 import { Badge, Card, CopyCsv, Field, Modal, PageHead, Status, Table, Tabs } from '../components';
 import { useCtx } from '../ctx';
 
@@ -170,6 +171,63 @@ export function BudgetTransfers() {
         </Card></>}
       <NoLedger what="Budget transfers and the contingency report" />
       {adding && <TransferForm projectId={project.id} onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Buyout
+const BUYOUT = { full: ['Fully bought out', 'ok'], partial: ['Partly bought out', 'warn'], none: ['Not yet awarded', undefined], not_applicable: ['Not bought by contract', undefined] } as const;
+export function Buyout() {
+  const { s, run, toast } = useCtx(); const can = useCan(); const { project, picker } = useProject(); const [all, setAll] = useState(false);
+  if (!project) return <div className="grid"><PageHead title="Buyout" /><Card pad><p className="muted">No projects in this scope.</p></Card></div>;
+  const r = buyoutReport(s, project.id), rows = all ? r.rows : r.rows.filter((x) => x.status !== 'not_applicable'), t = r.totals, edit = can('pm', 'controller', 'executive');
+  return (
+    <div className="grid">
+      <PageHead title="Buyout" sub={<>{project.name}. Budget against awarded contract value for each cost code: what was saved or overrun at award, and how much budget is still exposed to pricing because it is not under contract yet.</>}>
+        {picker}
+        <CopyCsv toast={toast} header={['Cost code', 'Description', 'Status', 'Budget', 'Original award', 'Approved change orders', 'Awarded', 'Savings (overrun)', 'Unbought budget', 'Contracts']} rows={r.rows.map((x) => [x.costCode.code, x.costCode.name, BUYOUT[x.status][0], x.budget / 100, x.originalAward / 100, x.approvedChanges / 100, x.awarded / 100, x.savings / 100, x.unbought / 100, x.contracts.join(' ')])} />
+      </PageHead>
+      <div className="kpis">{([['Awarded to date', fmt(t.awarded, { cents: false })], ['Buyout savings', fmt(t.savings, { cents: false })], ['Buyout overruns', fmt(-t.overruns, { cents: false })], ['Net savings (overrun)', fmt(t.net, { cents: false })], ['Unbought budget exposed to pricing', fmt(t.unbought, { cents: false })], ['Cost codes fully bought out', `${r.counts.full} of ${r.counts.full + r.counts.partial + r.counts.none}`]] as const).map(([l, v]) =>
+        <div className="kpi" key={l} style={{ cursor: 'default' }}><div className="label">{l}</div><div className="value" style={{ fontSize: 17 }}>{v}</div></div>)}</div>
+      <Card right={<label className="row"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show land, financing and contingency</label>}>
+        <Table rows={rows} rowKey={(x) => x.costCode.id} empty="No budget lines on this project." cols={[
+          { header: 'Cost code', cell: (x) => <><span className="mono">{x.costCode.code}</span> {x.costCode.name}{x.contracts.length > 0 && <div className="muted small">{x.contracts.join(', ')}{x.markedBy ? ` · marked by ${s.users.find((u) => u.id === x.markedBy)?.name}` : ''}</div>}</> },
+          { header: 'Status', cell: (x) => <Badge tone={BUYOUT[x.status][1]}>{BUYOUT[x.status][0]}</Badge> },
+          { header: 'Budget', num: true, cell: (x) => fmt(x.budget) }, { header: 'Original award', num: true, cell: (x) => (x.originalAward ? fmt(x.originalAward) : '') },
+          { header: 'Approved change orders', num: true, cell: (x) => (x.approvedChanges ? fmt(x.approvedChanges) : '') },
+          { header: 'Awarded', num: true, cell: (x) => (x.awarded ? <strong>{fmt(x.awarded)}</strong> : ''), foot: fmt(t.awarded) },
+          { header: 'Savings (overrun)', num: true, cell: (x) => (x.savings ? <span className={x.savings < 0 ? 'neg' : 'pos'}>{fmt(x.savings)}</span> : x.status === 'full' ? fmt(0) : ''), foot: fmt(t.net) },
+          { header: 'Unbought budget', num: true, cell: (x) => (x.unbought ? fmt(x.unbought) : ''), foot: fmt(t.unbought) },
+          { header: '', cell: (x) => (x.status === 'partial' ? <button className="btn sm" disabled={!edit} onClick={() => run('budget.markBoughtOut', { projectId: project.id, costCodeId: x.costCode.id, complete: true }, 'Marked fully bought out')}>Mark fully bought out</button>
+            : x.status === 'full' ? <button className="btn sm" disabled={!edit} onClick={() => run('budget.markBoughtOut', { projectId: project.id, costCodeId: x.costCode.id, complete: false }, 'Reopened for further awards')}>Reopen</button> : null) },
+        ]} />
+        <p className="muted small" style={{ padding: '0 14px 10px' }}>Awarded is contract value plus approved change orders; budget is the revised budget, including transfers. A cost code counts as fully bought out only when a project manager marks it so, because the system cannot know whether another contract is coming. Savings are counted only then; an award already above budget shows as an overrun straight away. Pending change orders and potential change orders are not included.</p>
+      </Card>
+      <NoLedger what="Buyout figures" />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Schedule-of-values check (shown inside the bill window)
+/** True when the bill overbills a line and no controller has overridden it yet: approval is then refused. */
+export const sovBlocked = (s: State, b: Bill): boolean => !b.jeId && b.status !== 'rejected' && !b.sovOverrideReason && sovLineCheck(s, b).some((x) => x.over > 0);
+export function SovPanel({ bill: b }: { bill: Bill }) {
+  const { s, run } = useCtx(); const can = useCan(); const [reason, setReason] = useState('');
+  const name = s.users.find((u) => u.id === b.sovOverrideBy)?.name;
+  if (b.jeId || b.status === 'rejected') return b.sovOverrideReason ? <div className="note warn"><strong>Schedule-of-values limit overridden</strong> by {name} on {b.sovOverrideAt?.slice(0, 10)}: {b.sovOverrideReason}</div> : null;
+  const rows = sovLineCheck(s, b); if (!rows.length) return null;
+  const over = rows.filter((x) => x.over > 0);
+  return (
+    <div>
+      <h3 style={{ margin: '4px 0 6px' }}>Schedule-of-values check</h3>
+      <div className="table-wrap"><table><thead><tr><th>Contract line</th><th className="num">Line value with change orders</th><th className="num">Billed before</th><th className="num">Back-charges</th><th className="num">Left on line</th><th className="num">This bill</th><th /></tr></thead><tbody>
+        {rows.map((x) => <tr key={x.contractId + x.costCodeId}><td><span className="mono">{x.contractNumber}</span> {x.costCode}</td><td className="num">{fmt(x.scheduled)}</td><td className="num">{fmt(x.billedBefore)}</td><td className="num">{x.backCharges ? fmt(x.backCharges) : ''}</td><td className="num">{fmt(x.remaining)}</td><td className="num">{fmt(x.thisBill)}</td>
+          <td>{x.over > 0 ? <Badge tone="bad">over by {fmt(x.over)}</Badge> : <Badge tone="ok">fits</Badge>}</td></tr>)}
+      </tbody></table></div>
+      {b.sovOverrideReason ? <div className="note warn" style={{ marginTop: 6 }}><strong>Limit overridden</strong> by {name} on {b.sovOverrideAt?.slice(0, 10)}: {b.sovOverrideReason}. The bill can now be approved in the usual way.</div>
+        : over.length > 0 && <div className="note warn" style={{ marginTop: 6 }}><strong>This bill cannot be approved yet.</strong> It bills more than is left on {over.length === 1 ? 'a schedule-of-values line' : `${over.length} schedule-of-values lines`}. Either the contractor re-bills, a change order is approved to raise the line, or a controller overrides with a reason.
+          {can('controller') ? <div className="row" style={{ marginTop: 6 }}><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for allowing it (recorded on the bill and in the audit log)" style={{ flex: 1, minWidth: 260 }} aria-label="Override reason" />
+            <button className="btn" disabled={!reason.trim()} onClick={() => run('bill.overrideLine', { billId: b.id, reason }, 'Override recorded — the bill can now be approved')}>Override as controller</button></div> : <div className="small" style={{ marginTop: 4 }}>Only a controller can override.</div>}</div>}
     </div>
   );
 }

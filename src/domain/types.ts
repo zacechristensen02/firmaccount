@@ -62,6 +62,8 @@ export interface Bill {
   kind?: 'retainage_release'; releaseId?: ID;
   /** Vendor credits applied against this bill. Reduces what is still owed without a payment. */
   credited?: Cents;
+  /** A controller's reason for letting this bill go to approval although it overbills a schedule-of-values line. */
+  sovOverrideReason?: string; sovOverrideBy?: ID; sovOverrideAt?: string;
 }
 export interface Payment {
   id: ID; entityId: ID; billId: ID; date: ISODate; amount: Cents; method: 'ach' | 'check' | 'wire';
@@ -121,6 +123,8 @@ export interface CostCode { id: ID; code: string; name: string; category: CostCa
 export interface BudgetLine {
   id: ID; projectId: ID; costCodeId: ID; original: Cents;
   revisions: { id: ID; amount: Cents; date: ISODate; memo: string; approvedBy: ID; /** set when the revision is one side of a budget transfer */ transferId?: ID }[];
+  /** A person has said no more contracts are coming on this cost code: it is fully bought out. */
+  buyoutComplete?: boolean; buyoutBy?: ID; buyoutAt?: string;
   /** A person's estimate of cost still to come, replacing the calculated figure. All four fields are set together or not at all. */
   forecastToComplete?: Cents; forecastReason?: string; forecastBy?: ID; forecastAt?: string;
 }
