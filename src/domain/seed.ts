@@ -8,6 +8,9 @@ import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
 import { addChangeOrder, createContract, createProject, decideChangeOrder, setBudget } from './projects';
+import { createDraw, fundDraw, lenderApproveDraw, submitDraw } from './draws';
+import { approveRelease, requestRelease } from './retainage';
+import { recordWaiver } from './waivers';
 import { emptyState } from './store';
 import type { Bill, CostCategory, EntityKind, ID, Role, State } from './types';
 
@@ -131,12 +134,13 @@ export function seedState(): State {
   const approver: Record<Role, string> = { accounting: 'U-RILEY', pm: 'U-MORGAN', controller: 'U-RILEY', executive: 'U-JORDAN', admin: 'U-SAM' };
   const BANK: Record<ID, ID> = { 'E-HOLD': 'BANK-HOLD', 'E-DEV': 'BANK-DEV', 'E-MGMT': 'BANK-MGMT', 'E-DEP': 'BANK-DEP', 'E-GENEVA': 'BANK-GENEVA', 'E-PAYSON': 'BANK-PAYSON', 'E-FREEDOM': 'BANK-FREEDOM', 'E-VG': 'BANK-VG' };
   type Stage = 'review' | 'awaiting' | 'approved' | 'paid';
-  const bill = (input: Omit<BillInput, 'dueDate'> & { dueDate?: string }, stage: Stage, payDate?: string, method: 'ach' | 'check' | 'wire' = 'ach'): Bill => {
+  const bill = (input: Omit<BillInput, 'dueDate'> & { dueDate?: string }, stage: Stage, payDate?: string, method: 'ach' | 'check' | 'wire' = 'ach', waiver?: 'received' | 'requested'): Bill => {
     const b = createBill(s, avery, { ...input, dueDate: input.dueDate ?? addDays(input.invoiceDate, 30) });
     if (stage === 'review') return b;
     submitBill(s, avery, b.id);
     if (stage === 'awaiting') return b;
     while (pendingRoles(b).length) approveBill(s, U(approver[pendingRoles(b)[0]]), b.id);
+    if (waiver) recordWaiver(s, avery, { billId: b.id, type: 'conditional', scope: 'progress', amount: b.total - b.retainageHeld, throughDate: input.invoiceDate, received: waiver === 'received' });
     if (stage === 'paid') payBill(s, riley, { billId: b.id, amount: b.total - b.retainageHeld, date: payDate ?? addDays(input.invoiceDate, 20), method, bankAccountId: BANK[b.entityId], reference: `${method.toUpperCase()}-${b.id.slice(-4)}` });
     return b;
   };
@@ -170,14 +174,26 @@ export function seedState(): State {
   bill({ entityId: P, vendorId: V.civil, invoiceNumber: 'BCE-560', invoiceDate: '2026-08-05', description: 'Civil design', lines: [dev(payson, '02-200', 72000, 'Civil design', pCivil)] }, 'paid');
   bill({ entityId: P, vendorId: V.civil, invoiceNumber: 'BCE-588', invoiceDate: '2026-10-06', description: 'Construction staking and SWPPP', lines: [dev(payson, '02-200', 54000, 'Staking + SWPPP', pCivil)] }, 'paid');
   const app = (n: number, date: string, parts: [string, number][], stage: Stage) =>
-    bill({ entityId: P, vendorId: V.gc, invoiceNumber: `RB-PAYAPP-${String(n).padStart(2, '0')}`, invoiceDate: date, description: `Pay application #${n}`, retainageBps: 500, lines: parts.map(([c, a]) => dev(payson, c, a, `${s.costCodes.find((x) => x.id === cc(c))!.name} — pay app #${n}`, gc)) }, stage, addDays(date, 18));
+    bill({ entityId: P, vendorId: V.gc, invoiceNumber: `RB-PAYAPP-${String(n).padStart(2, '0')}`, invoiceDate: date, description: `Pay application #${n}`, retainageBps: 500, lines: parts.map(([c, a]) => dev(payson, c, a, `${s.costCodes.find((x) => x.id === cc(c))!.name} — pay app #${n}`, gc)) }, stage, addDays(date, 18), 'ach', stage === 'paid' ? 'received' : stage === 'approved' ? 'requested' : undefined);
   app(1, '2026-08-31', [['03-100', 420000], ['03-300', 300000], ['03-200', 110000]], 'paid');
   app(2, '2026-09-30', [['03-100', 480000], ['03-300', 70000], ['03-200', 190000], ['04-100', 380000]], 'paid');
   app(3, '2026-10-31', [['03-100', 230000], ['04-100', 620000], ['03-200', 80000], ['04-200', 210000]], 'paid');
   app(4, '2026-11-30', [['04-100', 330000], ['04-200', 430000], ['04-300', 520000]], 'approved');
   app(5, '2026-12-20', [['04-300', 610000], ['04-200', 180000], ['03-100', 60000]], 'awaiting');
-  for (const [date, amt, n] of [['2026-09-15', 600000, 1], ['2026-10-15', 1000000, 2], ['2026-11-16', 1000000, 3]] as const)
-    postEntry(s, riley, { entityId: P, date, memo: `Construction loan draw #${n} — Wasatch Community Bank`, source: { type: 'loan_draw' }, idempotencyKey: `draw:payson:${n}`, lines: [{ accountNumber: '1000', debit: usd(amt), memo: `LOAN DRAW ${n}` }, { accountNumber: '2500', credit: usd(amt) }] });
+  // Construction draws: each gathers approved invoices; the lender funds part and equity covers the rest.
+  // Funding posts Dr Cash / Cr Construction Loan Payable through the draw workflow (no manual journal entries).
+  const inv = (n: string) => s.bills.find((b) => b.invoiceNumber === n)!.id;
+  for (const [date, loanAmt, invoices] of [['2026-09-15', 600000, ['RB-PAYAPP-01', 'SLA-1041', 'BCE-560']], ['2026-10-15', 1000000, ['RB-PAYAPP-02', 'SLA-1077']], ['2026-11-16', 1000000, ['RB-PAYAPP-03', 'BCE-588']]] as const) {
+    const d = createDraw(s, morgan, { projectId: payson, date, billIds: invoices.map(inv), loanAmount: usd(loanAmt), note: '' });
+    submitDraw(s, riley, { drawId: d.id }); lenderApproveDraw(s, riley, { drawId: d.id, date }); fundDraw(s, riley, { drawId: d.id, date });
+  }
+  // Partial retainage release: site work and excavation are complete, so part of what was withheld on them is let go.
+  recordWaiver(s, avery, { contractId: gc, type: 'unconditional', scope: 'progress', amount: usd(2935500), throughDate: '2026-10-31', received: true, note: 'Through pay application #3' });
+  const rel = requestRelease(s, morgan, { contractId: gc, amount: usd(40000), date: '2026-12-08', note: 'Site work and excavation complete' });
+  approveRelease(s, riley, { releaseId: rel.id });
+  requestRelease(s, morgan, { contractId: gc, amount: usd(20000), date: '2026-12-22', note: 'Utilities punch list complete' });   // left pending for approval
+  // Draw #4 is left as a draft: pay application #4's lien waiver has only been requested, so submitting it raises the warning.
+  createDraw(s, morgan, { projectId: payson, date: '2026-12-15', billIds: [inv('RB-PAYAPP-04'), inv('SLA-1102'), s.bills.find((b) => b.releaseId === rel.id)!.id], note: 'December draw' });
 
   // ---------- Valley Grove (pre-construction) ----------
   const vg = createProject(s, morgan, { entityId: 'E-VG', name: 'Valley Grove Office', location: 'Pleasant Grove, UT (fictional site)', propertyType: 'Class A office', acres: 3.1, sf: 62000, managerUserId: 'U-MORGAN', startDate: '2026-09-01', targetCompletion: '2028-04-30', lender: 'Term sheet pending', status: 'planning' }).id;

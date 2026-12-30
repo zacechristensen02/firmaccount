@@ -3,13 +3,14 @@
 import { user } from './core';
 import type { State, User } from './types';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export function emptyState(): State {
   return {
     version: SCHEMA_VERSION, seq: {}, users: [], currentUserId: '', entities: [], accounts: [], journal: [], closedThrough: {}, idempotency: {},
     vendors: [], customers: [], bills: [], payments: [], arInvoices: [], receipts: [], bankAccounts: [], bankTxns: [],
     projects: [], costCodes: [], budgetLines: [], contracts: [], changeOrders: [], loans: [], properties: [],
+    retainageReleases: [], lienWaivers: [], draws: [],
     approvalTiers: [], audit: [], aiLog: [],
   };
 }
@@ -25,7 +26,17 @@ export class LocalStorageAdapter implements PersistenceAdapter {
   label = 'This browser (localStorage)';
   constructor(private key = 'ledgerline.state.v' + SCHEMA_VERSION) {}
   load(): State | null {
-    try { const raw = localStorage.getItem(this.key); if (!raw) return null; const s = JSON.parse(raw) as State; return s.version === SCHEMA_VERSION ? s : null; } catch { return null; }
+    try {
+      const raw = localStorage.getItem(this.key);
+      if (raw) { const s = JSON.parse(raw) as State; return s.version === SCHEMA_VERSION ? s : null; }
+      // Data saved by the Phase 1 build (version 3) is carried forward: it gains the Phase 2 collections, empty.
+      // Its loan draws stay as the journal entries they were; "Reset demo data" loads the new demo draws.
+      const old = localStorage.getItem('ledgerline.state.v3');
+      if (!old) return null;
+      const s = JSON.parse(old) as State;
+      if (s.version !== 3) return null;
+      return { ...s, version: SCHEMA_VERSION, retainageReleases: [], lienWaivers: [], draws: [] };
+    } catch { return null; }
   }
   save(s: State): void { try { localStorage.setItem(this.key, JSON.stringify(s)); } catch { /* storage unavailable: app keeps working in memory */ } }
   clear(): void { try { localStorage.removeItem(this.key); } catch { /* ignore */ } }

@@ -72,7 +72,9 @@ export function decideChangeOrder(s: State, actor: User, coId: ID, decision: 'ap
 const posted = (b: Bill) => !!b.jeId;
 export interface ContractSummary {
   contract: Contract; original: Cents; approvedCOs: Cents; pendingCOs: Cents; revised: Cents;
-  billed: Cents; paid: Cents; retainageHeld: Cents; remaining: Cents; overbilled: boolean;
+  billed: Cents; paid: Cents; /** retainage withheld to date on this contract's pay applications */ retainageHeld: Cents;
+  /** withheld amounts since released into Accounts Payable */ retainageReleased: Cents; /** still in Retainage Payable */ retainageRemaining: Cents;
+  remaining: Cents; overbilled: boolean;
 }
 export function contractSummary(s: State, contractId: ID): ContractSummary {
   const contract = must(s.contracts.find((c) => c.id === contractId), 'Contract');
@@ -91,7 +93,8 @@ export function contractSummary(s: State, contractId: ID): ContractSummary {
     retainageHeld += allocate(b.retainageHeld, all).reduce((a, x, i) => a + (mine[i] ? x : 0), 0);
   }
   const revised = original + approvedCOs;
-  return { contract, original, approvedCOs, pendingCOs, revised, billed, paid, retainageHeld, remaining: Math.max(0, revised - billed), overbilled: billed > revised };
+  const retainageReleased = s.retainageReleases.filter((r) => r.contractId === contractId && r.status === 'approved').reduce((a, r) => a + r.amount, 0);
+  return { contract, original, approvedCOs, pendingCOs, revised, billed, paid, retainageHeld, retainageReleased, retainageRemaining: retainageHeld - retainageReleased, remaining: Math.max(0, revised - billed), overbilled: billed > revised };
 }
 
 export interface BudgetRow {

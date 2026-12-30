@@ -7,7 +7,10 @@ import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, i
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, createContract, createProject, decideChangeOrder, reviseBudget, setBudget } from './domain/projects';
+import { createDraw, fundDraw, lenderApproveDraw, submitDraw, updateDraw, voidDraw } from './domain/draws';
+import { approveRelease, rejectRelease, requestRelease } from './domain/retainage';
 import { DomainError, type State, type User } from './domain/types';
+import { markWaiverReceived, recordWaiver } from './domain/waivers';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type In = Record<string, any>;
@@ -49,7 +52,7 @@ export const COMMANDS: Record<string, Command> = {
   'bill.approve': { shape: { billId: 's' }, run: (s, a, i) => approveBill(s, a, i.billId) },
   'bill.reject': { shape: { billId: 's', reason: 's', as: 's?' }, run: (s, a, i) => rejectBill(s, a, i.billId, i.reason, i.as === 'disputed' ? 'disputed' : 'rejected') },
   'bill.schedule': { shape: { billId: 's', date: 's' }, run: (s, a, i) => scheduleBill(s, a, i.billId, i.date) },
-  'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's' }, run: (s, a, i) => payBill(s, a, i as any) },
+  'bill.pay': { shape: { billId: 's', amount: 'i', date: 's', method: 's', bankAccountId: 's', reference: 's', acknowledgeMissingWaiver: 'b?' }, run: (s, a, i) => payBill(s, a, i as any) },
   'customer.create': { shape: { name: 's', type: 's', entityId: 's', propertyId: 's?', monthlyRent: 'i?', leaseEnd: 's?' }, run: (s, a, i) => createCustomer(s, a, i as any) },
   'invoice.create': { shape: { customerId: 's', date: 's', dueDate: 's', description: 's', lines: 'a' }, run: (s, a, i) => createInvoice(s, a, i as any) },
   'receipt.record': { shape: { customerId: 's', date: 's', amount: 'i', bankAccountId: 's', reference: 's', applications: 'a' }, run: (s, a, i) => receivePayment(s, a, i as any) },
@@ -67,6 +70,19 @@ export const COMMANDS: Record<string, Command> = {
   'contract.create': { shape: { projectId: 's', vendorId: 's', number: 's', title: 's', type: 's', lines: 'a', retainageBps: 'i', status: 's', date: 's' }, run: (s, a, i) => createContract(s, a, i as any) },
   'changeOrder.add': { shape: { contractId: 's', number: 's', costCodeId: 's', amount: 'i', description: 's', date: 's' }, run: (s, a, i) => addChangeOrder(s, a, i as any) },
   'changeOrder.decide': { shape: { coId: 's', decision: 's' }, run: (s, a, i) => decideChangeOrder(s, a, i.coId, i.decision === 'approved' ? 'approved' : 'rejected') },
+  // ---- Phase 2: retainage release, lien waivers, construction draws
+  'retainage.request': { shape: { contractId: 's', amount: 'i?', bps: 'i?', date: 's', note: 's' }, run: (s, a, i) => requestRelease(s, a, i as any) },
+  'retainage.approve': { shape: { releaseId: 's', acknowledgeMissingWaiver: 'b?' }, run: (s, a, i) => approveRelease(s, a, i as any) },
+  'retainage.reject': { shape: { releaseId: 's', reason: 's' }, run: (s, a, i) => rejectRelease(s, a, i.releaseId, i.reason) },
+  'waiver.record': { shape: { billId: 's?', contractId: 's?', type: 's', scope: 's', amount: 'i', throughDate: 's', received: 'b', note: 's?' }, run: (s, a, i) => recordWaiver(s, a, i as any) },
+  'waiver.markReceived': { shape: { waiverId: 's', date: 's' }, run: (s, a, i) => markWaiverReceived(s, a, i.waiverId, i.date) },
+  'draw.create': { shape: { projectId: 's', date: 's', billIds: 'a', loanAmount: 'i?', note: 's' }, run: (s, a, i) => createDraw(s, a, i as any) },
+  'draw.update': { shape: { drawId: 's', billIds: 'a', loanAmount: 'i', date: 's', note: 's' }, run: (s, a, i) => updateDraw(s, a, i as any) },
+  // Submitting, recording lender approval and funding are separate, role-restricted human steps. No AI agent can reach them.
+  'draw.submit': { shape: { drawId: 's', acknowledgeMissingWaivers: 'b?' }, run: (s, a, i) => submitDraw(s, a, i as any) },
+  'draw.lenderApprove': { shape: { drawId: 's', date: 's' }, run: (s, a, i) => lenderApproveDraw(s, a, i as any) },
+  'draw.fund': { shape: { drawId: 's', date: 's' }, run: (s, a, i) => fundDraw(s, a, i as any) },
+  'draw.void': { shape: { drawId: 's', reason: 's' }, run: (s, a, i) => voidDraw(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

@@ -227,7 +227,7 @@ describe('budget and commitment calculations', () => {
     approveBill(s, U('U-JORDAN'), app5.id);
     const b = tilt();
     expect(b.actual - a.actual).toBe(usd(610000)); expect(a.remainingCommitments - b.remainingCommitments).toBe(usd(610000)); expect(b.forecastAtCompletion).toBe(a.forecastAtCompletion);
-    payBill(s, U('U-RILEY'), { billId: app5.id, amount: openBalance(app5), date: '2026-12-28', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'x' });
+    payBill(s, U('U-RILEY'), { billId: app5.id, amount: openBalance(app5), date: '2026-12-28', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'x', acknowledgeMissingWaiver: true });
     const c = tilt();
     expect(c.actual).toBe(b.actual); expect(c.remainingCommitments).toBe(b.remainingCommitments); expect(c.paid).toBeGreaterThan(b.paid);
   });
@@ -249,7 +249,7 @@ describe('budget and commitment calculations', () => {
     expect(rec).toMatchObject({ entityId: 'E-DEV', projectId: p.id, contractId: con.id, costCodeId: cc('03-100'), retainageBps: 1000 });
     const b = createBill(s, avery, { entityId: 'E-DEV', vendorId: v.id, invoiceNumber: 'AP-1', invoiceDate: '2026-12-10', dueDate: '2027-01-09', description: 'Paving', retainageBps: rec.retainageBps, lines: [{ accountNumber: rec.accountNumber!, amount: usd(30000), description: 'Paving', projectId: p.id, costCodeId: rec.costCodeId, contractId: con.id }] });
     submitBill(s, avery, b.id); approveBill(s, morgan, b.id); approveBill(s, riley, b.id);
-    const pay = payBill(s, riley, { billId: b.id, amount: usd(27000), date: '2026-12-12', method: 'check', bankAccountId: 'BANK-DEV', reference: 'CHK 1001' });
+    const pay = payBill(s, riley, { billId: b.id, amount: usd(27000), date: '2026-12-12', method: 'check', bankAccountId: 'BANK-DEV', reference: 'CHK 1001', acknowledgeMissingWaiver: true });
     const row = budgetReport(s, p.id).rows[0];
     expect(row).toMatchObject({ actual: usd(30000), paid: usd(27000), remainingCommitments: usd(50000), uncommittedForecast: usd(20000), forecastAtCompletion: usd(100000), variance: 0 });
     expect(simulateFeed(s, riley, 'BANK-DEV')).toBeGreaterThan(0);

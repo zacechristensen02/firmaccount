@@ -39,7 +39,7 @@ async function asBrowser<T = Record<string, unknown>>(who: keyof typeof AUTH | n
 beforeAll(async () => {
   pg = new PGlite();
   db = { transaction: (fn) => pg.transaction((tx) => fn({ query: (s, p) => tx.query(s, p as unknown[]) as never })) as never };
-  await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql')); await pg.exec(AUTH_STANDIN); await pg.exec(sqlFile('0003_row_level_security.sql'));
+  await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql')); await pg.exec(AUTH_STANDIN); await pg.exec(sqlFile('0003_row_level_security.sql')); await pg.exec(sqlFile('0004_snapshot.sql')); await pg.exec(sqlFile('0005_phase2_draws_retainage_waivers.sql'));
   org = await loadDemoOrganization(db);
   for (const [k, id] of [['avery', 'U-AVERY'], ['morgan', 'U-MORGAN'], ['riley', 'U-RILEY'], ['jordan', 'U-JORDAN'], ['taylor', 'U-TAYLOR']] as const) await linkAuthUser(db, org, id, AUTH[k]);
   org2 = await loadDemoOrganization(db, 'Second tenant');
@@ -79,7 +79,7 @@ describe('commands run as signed-in people', () => {
     expect(await as('riley', 'bill.pay', { billId, amount: 100, date: '2026-12-29', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'x' })).toMatchObject({ ok: false, code: 'not_approved' });
     expect(await scalar('select count(*)::int from journal_entries where org_id = $1', [org])).toBe(jeBefore);    // nothing posted yet
     okResult(await as('jordan', 'bill.approve', { billId }));
-    const pay = okResult<{ jeId: string }>(await as('riley', 'bill.pay', { billId, amount: 39140000, date: '2026-12-29', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'ACH-9001' }));
+    const pay = okResult<{ jeId: string }>(await as('riley', 'bill.pay', { billId, amount: 39140000, date: '2026-12-29', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'ACH-9001', acknowledgeMissingWaiver: true }));
     expect(okResult<number>(await as('riley', 'bank.simulateFeed', { bankAccountId: 'BANK-PAYSON' }))).toBe(1);
     const s1 = await readState(db, org), line = s1.journal.find((j) => j.id === pay.jeId)!.lines.find((l) => l.credit > 0)!, txn = s1.bankTxns.find((t) => t.simulatedFromLineId === line.id)!;
     okResult(await as('riley', 'bank.acceptMatch', { txnId: txn.id, lineId: line.id }));

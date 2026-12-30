@@ -3,6 +3,7 @@ import { accountByRole, assertAccess, assertRole, audit, daysBetween, fail, must
 import { postEntry, type LineInput } from './ledger';
 import { fmt, pctOf, type Cents } from './money';
 import { budgetHeadroom, contractSummary } from './projects';
+import { billWaiverCheck } from './waivers';
 import type { Bill, BillLine, ID, ISODate, Payment, Role, State, User, Vendor } from './types';
 
 export function createVendor(s: State, actor: User, input: Omit<Vendor, 'id'>): Vendor {
@@ -130,12 +131,12 @@ export function approveBill(s: State, actor: User, billId: ID): Bill {
   const role = pendingRoles(b).find((r) => actor.roles.includes(r))!;
   b.approvals.push({ role, userId: actor.id, at: new Date().toISOString() });
   audit(s, actor.id, 'bill.approve', `${role} approval`, { entityId: b.entityId, ref: b.id });
-  if (pendingRoles(b).length === 0) postBill(s, actor, b);
+  if (pendingRoles(b).length === 0) postApprovedBill(s, actor, b);
   return b;
 }
 
 /** Posts the liability once fully approved: Dr cost/expense lines, Cr A/P (net of retainage), Cr Retainage Payable. */
-function postBill(s: State, actor: User, b: Bill): void {
+export function postApprovedBill(s: State, actor: User, b: Bill): void {
   const vendor = must(s.vendors.find((v) => v.id === b.vendorId), 'Vendor');
   const lines: LineInput[] = b.lines.map((l) => ({ accountNumber: l.accountNumber, debit: l.amount, memo: l.description, projectId: l.projectId, costCodeId: l.costCodeId }));
   lines.push({ accountNumber: accountByRole(s, b.entityId, 'ap').number, credit: b.total - b.retainageHeld, memo: vendor.name });
@@ -163,7 +164,7 @@ export function scheduleBill(s: State, actor: User, billId: ID, date: ISODate): 
   return b;
 }
 
-export interface PaymentInput { billId: ID; amount: Cents; date: ISODate; method: Payment['method']; bankAccountId: ID; reference: string }
+export interface PaymentInput { billId: ID; amount: Cents; date: ISODate; method: Payment['method']; bankAccountId: ID; reference: string; /** pay although a required lien waiver is not on file */ acknowledgeMissingWaiver?: boolean }
 /**
  * Records a payment in the books: Dr A/P, Cr Cash. SIMULATED — no money moves and no bank or payment provider is contacted.
  * Only a signed-in human with a payment role can call this; no AI agent code path reaches it.
@@ -180,6 +181,8 @@ export function payBill(s: State, actor: User, input: PaymentInput): Payment {
   if (bank.restricted) fail('restricted_cash', 'Restricted cash accounts cannot be used for vendor payments');
   const vendor = must(s.vendors.find((v) => v.id === b.vendorId), 'Vendor');
   if (input.method !== 'check' && !vendor.bankVerified) fail('bank_unverified', `${vendor.name}'s bank details are not verified. A controller must verify them before ACH or wire payments.`);
+  const waiver = billWaiverCheck(s, b);
+  if (!waiver.satisfied && !input.acknowledgeMissingWaiver) fail('waiver_missing', `${waiver.missing}. Record the waiver, or pay again and acknowledge that it is missing.`);
   const id = nextId(s, 'PMT');
   const cash = must(s.accounts.find((a) => a.id === bank.accountId), 'Cash account');
   const je = postEntry(s, actor, {
@@ -187,11 +190,11 @@ export function payBill(s: State, actor: User, input: PaymentInput): Payment {
     lines: [{ accountNumber: accountByRole(s, b.entityId, 'ap').number, debit: input.amount, memo: vendor.name }, { accountNumber: cash.number, credit: input.amount, memo: `${input.method.toUpperCase()} ${input.reference}` }],
     source: { type: 'bill_payment', id }, idempotencyKey: `payment:${id}`,
   });
-  const p: Payment = { id, entityId: b.entityId, billId: b.id, date: input.date, amount: input.amount, method: input.method, reference: input.reference || id, bankAccountId: bank.id, jeId: je.id, createdBy: actor.id, simulated: true };
+  const p: Payment = { id, entityId: b.entityId, billId: b.id, date: input.date, amount: input.amount, method: input.method, reference: input.reference || id, bankAccountId: bank.id, jeId: je.id, createdBy: actor.id, simulated: true, waiverAcknowledged: !waiver.satisfied || undefined };
   s.payments.push(p);
   b.paid += input.amount;
   if (openBalance(b) === 0) b.status = 'paid'; else if (b.status === 'scheduled') b.status = 'approved';
-  audit(s, actor.id, 'bill.pay', `${fmt(input.amount)} by ${input.method} (simulated)`, { entityId: b.entityId, ref: p.id });
+  audit(s, actor.id, 'bill.pay', `${fmt(input.amount)} by ${input.method} (simulated)${!waiver.satisfied ? ' — PAID WITHOUT A LIEN WAIVER ON FILE (acknowledged)' : ''}`, { entityId: b.entityId, ref: p.id });
   return p;
 }
 

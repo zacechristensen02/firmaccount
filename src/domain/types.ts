@@ -56,10 +56,14 @@ export interface Bill {
   status: BillStatus; createdBy: ID; createdAt: string;
   requiredRoles: Role[]; approvals: Approval[]; jeId?: ID; paid: Cents;
   scheduledFor?: ISODate; flags: string[]; note?: string; sourceText?: string;
+  /** Set on the payable created when retainage is released: Dr Retainage Payable, Cr Accounts Payable. */
+  kind?: 'retainage_release'; releaseId?: ID;
 }
 export interface Payment {
   id: ID; entityId: ID; billId: ID; date: ISODate; amount: Cents; method: 'ach' | 'check' | 'wire';
   reference: string; bankAccountId: ID; jeId: ID; createdBy: ID; simulated: true;
+  /** True when the payer chose to pay although a required lien waiver was not on file. */
+  waiverAcknowledged?: boolean;
 }
 
 export interface ArInvoice {
@@ -100,6 +104,29 @@ export interface ChangeOrder {
   status: 'pending' | 'approved' | 'rejected'; date: ISODate; decidedBy?: ID;
 }
 
+/** Retainage released from a contract. Approval turns it into a payable that ages and is paid like any other bill. */
+export interface RetainageRelease {
+  id: ID; contractId: ID; entityId: ID; date: ISODate; amount: Cents; note: string;
+  status: 'pending' | 'approved' | 'rejected'; requestedBy: ID; decidedBy?: ID; decidedAt?: string;
+  billId?: ID; waiverAcknowledged?: boolean;
+}
+/** Lien waiver status only — no document is stored. Linked to a pay application (bill), a contract, or both. */
+export interface LienWaiver {
+  id: ID; entityId: ID; vendorId: ID; billId?: ID; contractId?: ID;
+  type: 'conditional' | 'unconditional'; scope: 'progress' | 'final';
+  amount: Cents; throughDate: ISODate; status: 'requested' | 'received'; receivedDate?: ISODate; note?: string; recordedBy: ID;
+}
+/** A construction loan draw request. `items` are the invoices it covers, at the net amount payable for each. */
+export interface Draw {
+  id: ID; projectId: ID; entityId: ID; loanId: ID; number: number; date: ISODate;
+  status: 'draft' | 'submitted' | 'lender_approved' | 'funded' | 'void';
+  items: { billId: ID; amount: Cents }[];
+  /** Portion requested from the lender; the rest of the draw total is funded with equity. */
+  loanAmount: Cents; note: string; createdBy: ID;
+  submittedBy?: ID; submittedAt?: string; waiversAcknowledged?: boolean;
+  lenderApprovedDate?: ISODate; lenderApprovedBy?: ID; fundedDate?: ISODate; fundedBy?: ID; jeId?: ID;
+}
+
 export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
@@ -125,6 +152,7 @@ export interface State {
   bankAccounts: BankAccount[]; bankTxns: BankTxn[];
   projects: Project[]; costCodes: CostCode[]; budgetLines: BudgetLine[]; contracts: Contract[]; changeOrders: ChangeOrder[];
   loans: Loan[]; properties: Property[];
+  retainageReleases: RetainageRelease[]; lienWaivers: LienWaiver[]; draws: Draw[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

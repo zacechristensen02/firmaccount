@@ -35,7 +35,7 @@ beforeAll(async () => {
   await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
   await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-  await pg.exec(sqlFile('0003_row_level_security.sql')); await pg.exec(sqlFile('0004_snapshot.sql'));
+  await pg.exec(sqlFile('0003_row_level_security.sql')); await pg.exec(sqlFile('0004_snapshot.sql')); await pg.exec(sqlFile('0005_phase2_draws_retainage_waivers.sql'));
   org = await loadDemoOrganization(db);
   await linkAuthUser(db, org, 'U-RILEY', AUTH.riley); await linkAuthUser(db, org, 'U-TAYLOR', AUTH.taylor); await linkAuthUser(db, org, 'U-JORDAN', AUTH.jordan);
 }, 300000);
@@ -44,7 +44,7 @@ describe('database mode in the browser', () => {
   it('a user with full access gets exactly the state the server holds', async () => {
     const store = await storeFor('riley'), mine = store.getState(), server = await readState(db, org);
     expect(mine.currentUserId).toBe('U-RILEY');
-    for (const k of ['entities', 'accounts', 'journal', 'bills', 'payments', 'arInvoices', 'receipts', 'bankTxns', 'contracts', 'changeOrders', 'budgetLines', 'vendors', 'audit', 'approvalTiers', 'closedThrough', 'seq'] as const)
+    for (const k of ['entities', 'accounts', 'journal', 'bills', 'payments', 'arInvoices', 'receipts', 'bankTxns', 'contracts', 'changeOrders', 'budgetLines', 'vendors', 'audit', 'approvalTiers', 'closedThrough', 'seq', 'draws', 'lienWaivers', 'retainageReleases'] as const)
       expect(mine[k], k).toEqual(server[k]);
     const ids = mine.entities.map((e) => e.id);
     expect(balanceSheet(mine, ids, '2026-12-31').difference).toBe(0);
@@ -104,7 +104,7 @@ describe('demo mode uses the same commands', () => {
     const billId = (made.result as { id: string }).id;
     expect(await store.run('bill.approve', { billId })).toMatchObject({ ok: false, code: 'cannot_approve' });
     store.switchUser('U-JORDAN'); expect((await store.run('bill.approve', { billId })).ok).toBe(true);
-    store.switchUser('U-RILEY'); expect((await store.run('bill.pay', { billId, amount: 39140000, date: '2026-12-29', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'A1' })).ok).toBe(true);
+    store.switchUser('U-RILEY'); expect((await store.run('bill.pay', { billId, amount: 39140000, date: '2026-12-29', method: 'ach', bankAccountId: 'BANK-PAYSON', reference: 'A1', acknowledgeMissingWaiver: true })).ok).toBe(true);
     expect(store.getState().bills.find((b) => b.id === billId)!.status).toBe('paid');
     expect(await store.run('bills.deleteAll', {})).toMatchObject({ ok: false, code: 'unknown_command' });
     expect(await store.run('bill.approve', { billId, asUser: 'U-JORDAN' })).toMatchObject({ ok: false, code: 'bad_input' });
