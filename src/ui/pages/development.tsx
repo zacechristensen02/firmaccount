@@ -238,15 +238,3 @@ export function ChangeOrders() {
     </div>
   );
 }
-
-export function Retainage() {
-  const { s, scope, go } = useCtx();
-  const rows = s.bills.filter((b) => scope.includes(b.entityId) && b.jeId && b.retainageHeld > 0);
-  return (
-    <div className="grid">
-      <PageHead title="Retainage" sub="Retainage withheld from approved pay applications. It sits in Retainage Payable (2050), separate from Accounts Payable, until released." />
-      <Card><Table rows={rows} onRow={(b) => go('ap-inbox', { bill: b.id })} empty="No retainage is held in this scope." cols={[{ header: 'Vendor', cell: (b) => s.vendors.find((v) => v.id === b.vendorId)?.name }, { header: 'Invoice', cell: (b) => b.invoiceNumber }, { header: 'Contract', cell: (b) => s.contracts.find((c) => c.id === b.lines[0].contractId)?.number ?? '' },
-        { header: 'Date', cell: (b) => b.invoiceDate }, { header: 'Billed', num: true, cell: (b) => fmt(b.total), foot: fmt(rows.reduce((a, b) => a + b.total, 0)) }, { header: 'Rate', num: true, cell: (b) => `${b.retainageBps / 100}%` }, { header: 'Retainage held', num: true, cell: (b) => fmt(b.retainageHeld), foot: fmt(rows.reduce((a, b) => a + b.retainageHeld, 0)) }]} /></Card>
-    </div>
-  );
-}

@@ -26,8 +26,8 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { id: 'contracts', label: 'Contracts', status: 'live', note: 'Contracts with schedule of values, billed/paid/retainage, overbilling flags.' },
     { id: 'purchase-orders', label: 'Purchase Orders', status: 'partial', note: 'Purchase orders are recorded as a contract type; three-way matching is planned.' },
     { id: 'change-orders', label: 'Change Orders', status: 'live', note: 'Pending → approved/rejected with role-restricted approval.' },
-    { id: 'draws', label: 'Construction Draws', status: 'planned', note: 'Phase 2: draw packages, lender templates, lien waivers. Loan draws are currently posted as journal entries.' },
-    { id: 'retainage', label: 'Retainage', status: 'partial', note: 'Retainage withheld and tracked by contract. Retainage release workflow is planned.' },
+    { id: 'draws', label: 'Construction Draws', status: 'live', note: 'Draw requests from approved invoices, loan and equity split, availability limits, submit → lender approval → funding (posts to the ledger), five-part draw package with CSV copy. Lender templates, PDF/Excel export and attached documents are planned.' },
+    { id: 'retainage', label: 'Retainage', status: 'live', note: 'Withheld, released and held retainage by contract; full or partial release with approval, creating a payable; lien waiver status tracking with acknowledged warnings. Waiver documents are not stored.' },
     { id: 'forecasting', label: 'Project Forecasting', status: 'partial', note: 'Forecast at completion is computed in the budget report; manual forecast overrides and cash-flow curves are planned.' },
   ] },
   { group: 'Properties', items: [

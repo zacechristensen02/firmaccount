@@ -23,7 +23,7 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 74 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 98 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, and 24 server
 and database tests (below).
@@ -43,6 +43,30 @@ and database tests (below).
 
 Verified locally only: row-level security uses a stand-in for Supabase's `auth.uid()`. It has the same contract, but the
 policies must be re-checked on a real project before any real data is entered.
+
+## Phase 2 — development accounting (branch `phase-2`)
+
+| Step | Status |
+| --- | --- |
+| 1. Retainage release | **Done.** By contract; all, half, a percentage or an amount; partial releases; controller or executive approval by someone other than the requester; never more than is held, counting requests awaiting approval. Approval posts Dr Retainage Payable / Cr Accounts Payable as a payable that ages and is paid through the normal flow. |
+| 2. Lien waivers | **Done as status tracking.** Conditional / unconditional, progress / final, per pay application and per contract. A missing waiver warns on payment, retainage release and draw submission; the approver ticks an acknowledgement, which is stored and written to the audit log. No documents are stored. |
+| 3. Construction draws | **Done.** Draw belongs to a project and its construction loan; eligible invoices only (approved, on the project, not in another draw) with the reason shown when excluded; loan / equity split; cannot exceed availability (checked at create, edit, submit and funding; open draws reserve availability); draft → submitted → lender approved → funded; funding posts Dr Cash / Cr Construction Loan Payable; five-view draw package with CSV copy. Demo draws now run through this workflow, not manual journal entries. |
+| 4. AI Construction Draw Agent | **Not started.** Eligibility reasons and missing-waiver lists already exist as plain calculations; the agent wrapper, explanations and logging are not built. |
+| 5. Forecast overrides | **Not started.** Project Forecasting is still "partial". |
+
+Works in both demo mode and database mode (11 new commands, migration 0005). Tested: release math and limits, draw
+eligibility, availability limits, funding posts a balanced entry, an invoice cannot be in two draws (engine and database),
+and every sub-ledger tie-out still equals the ledger after each workflow.
+
+Limits of what was built:
+- "Submit to lender" records the decision; nothing is transmitted. No lender connection, lender templates, PDF or Excel.
+- Lender rules are not modeled: equity-first funding, interest reserve, retainage holdbacks by the lender, eligibility by cost code.
+- "Equity funded to date" is derived (project costs paid less loan funded). It is not a capital-account figure.
+- A lien waiver requirement applies to general-contractor and subcontract pay applications only; the rule is not configurable yet.
+- A funded draw cannot be reversed in the app. A construction loan can only be attached to a project in the demo data.
+- Budget "Paid" by cost code excludes released retainage payments (they carry no cost code).
+- Demo data saved in a browser before Phase 2 is kept, but has no draw records; its loan draws remain journal entries
+  and the draw screen says so. "Reset demo data" loads the new demo.
 
 ## Completed
 
@@ -71,7 +95,6 @@ policies must be re-checked on a real project before any real data is entered.
 
 - Month-end close: period lock and tie-outs only; no close checklist, accrual suggestions or year-end closing entries.
 - Consolidation: no noncontrolling interests, equity method, or intercompany profit elimination.
-- Retainage: withheld and reported; no release workflow.
 - Purchase orders: recorded as a contract type; no three-way match.
 - Property portfolio, rent roll, tenants, debt: read-only views over real data; no lease abstracts, escalations, CAM,
   amortization schedules or covenant definitions.
@@ -89,7 +112,7 @@ policies must be re-checked on a real project before any real data is entered.
 
 ## Planned (not started)
 
-Phase 2: construction draws and draw packages, lien waivers, retainage release, forecast overrides.
+Phase 2 remainder: AI draw agent, forecast overrides, lender draw templates, purchase-order matching.
 Phase 3: fixed assets and depreciation, capitalized interest, CIP transfers, recurring entries, statement of cash flows,
 year-end close, cash-basis reporting.
 Phase 4: leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,

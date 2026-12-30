@@ -3,6 +3,7 @@ import { invoiceOpen } from '../../domain/ar';
 import { reconSummary } from '../../domain/banking';
 import { daysBetween, hasRole } from '../../domain/core';
 import { controlChecks, projectRollups } from '../../domain/metrics';
+import { releaseBlocker } from '../../domain/retainage';
 import { fmt } from '../../domain/money';
 import type { State, User } from '../../domain/types';
 import { Badge, Card, PageHead, Table } from '../components';
@@ -17,6 +18,13 @@ export function tasksFor(s: State, me: User, scope: string[]): Item[] {
     if (b.status === 'awaiting_approval' && !approvalBlocker(b, me)) out.push({ kind: 'Approve bill', tone: 'warn', text: `${vendor(b.vendorId)} ${b.invoiceNumber} — ${fmt(b.total)}${b.flags.length ? ` · ${b.flags.length} flag(s)` : ''}`, page: 'ap-inbox', params: { bill: b.id } });
     if ((b.status === 'needs_review' || b.status === 'disputed') && hasRole(me, 'accounting', 'controller', 'pm')) out.push({ kind: b.status === 'disputed' ? 'Resolve dispute' : 'Review and submit', tone: 'info', text: `${vendor(b.vendorId)} ${b.invoiceNumber} — ${fmt(b.total)}`, page: 'ap-inbox', params: { bill: b.id } });
     if (b.status === 'scheduled' && hasRole(me, 'accounting', 'controller') && b.scheduledFor) out.push({ kind: 'Scheduled payment', tone: 'info', text: `${vendor(b.vendorId)} ${b.invoiceNumber} — ${fmt(openBalance(b))} on ${b.scheduledFor}`, page: 'ap-inbox', params: { bill: b.id } });
+  }
+  for (const r of s.retainageReleases.filter((x) => x.status === 'pending' && scope.includes(x.entityId))) if (!releaseBlocker(r, me)) out.push({ kind: 'Approve retainage release', tone: 'warn', text: `${s.contracts.find((c) => c.id === r.contractId)?.number} — ${fmt(r.amount)} · ${r.note}`, page: 'retainage', params: { tab: 'releases' } });
+  for (const d of s.draws.filter((x) => scope.includes(x.entityId))) {
+    const label = `Draw #${d.number} ${s.projects.find((p) => p.id === d.projectId)?.name} — ${fmt(d.loanAmount)} from loan`;
+    if (d.status === 'draft' && hasRole(me, 'controller', 'executive')) out.push({ kind: 'Submit draw', tone: 'warn', text: label, page: 'draws', params: { project: d.projectId, draw: d.id } });
+    if (d.status === 'submitted' && hasRole(me, 'controller', 'executive')) out.push({ kind: 'Record lender approval', tone: 'info', text: label, page: 'draws', params: { project: d.projectId, draw: d.id } });
+    if (d.status === 'lender_approved' && hasRole(me, 'controller')) out.push({ kind: 'Record draw funding', tone: 'info', text: label, page: 'draws', params: { project: d.projectId, draw: d.id } });
   }
   if (hasRole(me, 'controller', 'executive')) for (const co of s.changeOrders.filter((c) => c.status === 'pending')) { const c = s.contracts.find((x) => x.id === co.contractId)!; if (scope.includes(c.entityId)) out.push({ kind: 'Decide change order', tone: 'warn', text: `${co.number} on ${c.number} — ${fmt(co.amount)} · ${co.description}`, page: 'contracts', params: { contract: c.id } }); }
   if (hasRole(me, 'controller')) for (const v of s.vendors.filter((x) => !x.bankVerified)) out.push({ kind: 'Verify vendor bank details', tone: 'info', text: v.name, page: 'ap-inbox', params: { tab: 'vendors', q: v.name } });

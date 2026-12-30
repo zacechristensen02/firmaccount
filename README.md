@@ -2,6 +2,7 @@
 
 AI-native accounting and financial operations for commercial real estate developers. **Phase 1 build** — a working
 financial-operations MVP on a real double-entry engine, with the development (job-cost) workflow connected end to end.
+**Phase 2 (in progress)** adds retainage release, lien waiver tracking and construction draws.
 
 > All demo data is fictional. Payments and bank feeds are simulated. This is not production-ready and makes no
 > compliance claims. See [CHECKLIST.md](CHECKLIST.md) for exactly what is complete, partial, simulated and planned.
@@ -16,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 74 tests: accounting engine (42), server and database (24), database mode in the browser (8)
+npm test           # 98 tests: accounting engine (42), Phase 2 (24), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -38,6 +39,16 @@ Reset it under Administration → Settings.
 8. **Banking → Run simulated bank feed**, then **Reconcile** and accept the suggested match.
 9. Open the bill again to see both journal entries; open **Development Budgets** to see incurred cost and remaining
    commitments move; ask the **AI Assistant** “What is the status of invoice …?”.
+
+Phase 2, using the demo data on Payson Flex Industrial:
+
+10. **Development → Retainage** — see withheld, released and held retainage by contract. Request a release (all, half, a
+    percentage or an amount), then switch to a controller or executive who did not request it and approve. The release
+    becomes a payable (`RET-…`) in Accounts Payable.
+11. **Retainage → Lien waivers** — record or mark waivers received. Paying a contractor pay application without one shows
+    a warning you must tick to proceed.
+12. **Development → Construction Draws** — open draft draw #4, review the five package views, acknowledge the missing
+    waiver, submit (controller or executive), record lender approval, then record funding. Funding posts the loan advance.
 
 Demo users: Avery (AP), Morgan (project manager), Riley (controller), Jordan (executive), Taylor (property accountant,
 restricted to three entities), Sam (administrator).
@@ -76,7 +87,8 @@ hosted Supabase project yet.**
 - `supabase/functions/command/index.ts` — the Edge Function wrapper (verifies the JWT, calls `executeCommand`).
   **Written but never run**: it needs a Supabase project.
 - `db/migrations/0004_snapshot.sql` — `app_snapshot()`: one call that returns every row the signed-in person may read.
-- `src/commands.ts` — the closed list of 35 operations (shared by the browser demo and the server).
+- `db/migrations/0005_phase2_draws_retainage_waivers.sql` — Phase 2 tables and rules, and the snapshot updated to include them.
+- `src/commands.ts` — the closed list of 46 operations (shared by the browser demo and the server).
 - `src/data/` — `AppStore`, the single interface every screen uses. `LocalAppStore` runs commands in the browser (demo);
   `RemoteAppStore` sends them to the server and reloads the snapshot. `supabase.ts` is the Supabase glue and
   `src/ui/RemoteGate.tsx` the sign-in screen (email + password, authenticator code if enrolled) — **both written but
@@ -105,7 +117,7 @@ rule, rollback, and the database constraints with the application bypassed.
 ```bash
 npm i -g supabase
 supabase link --project-ref <ref>
-supabase db push                                  # applies db/migrations in order (copy them to supabase/migrations first)
+supabase db push                                  # applies db/migrations 0001–0005 in order (copy them to supabase/migrations first)
 npm run build:function                            # bundles the engine into supabase/functions/command/engine.js
 supabase functions deploy command
 supabase secrets set APP_ORIGIN=https://<your-app-host>
@@ -129,6 +141,8 @@ do not host it anywhere with real data — everything a visitor enters stays in 
 src/domain/   accounting engine and business rules (no UI, no framework)
   money.ts      integer-cent arithmetic       ledger.ts    posting, reversal, periods, statements
   ap.ts         bills, approvals, payments    ar.ts        invoices, receipts, aging
+  retainage.ts  retainage release             waivers.ts   lien waiver status and checks
+  draws.ts      construction draws and the draw package
   banking.ts    bank txns, reconciliation,    projects.ts  budgets, contracts, change orders,
                 intercompany                               cost-to-complete report
   metrics.ts    dashboard figures, tie-outs   admin.ts     entities, users, approval tiers
@@ -136,11 +150,11 @@ src/domain/   accounting engine and business rules (no UI, no framework)
   seed.ts       fictional company, built by running transactions through the engine
 src/ai/       recommendation + Q&A engines behind a provider interface (rules engine today)
 src/ui/       React application (pages/, components.tsx, nav.ts drives navigation and the checklist)
-src/commands.ts  the 35 named operations
+src/commands.ts  the 46 named operations
 src/data/     AppStore (demo + database implementations), row mapping, Supabase glue
 server/       transactional executor and persistence (framework-free; tested on PGlite)
 supabase/     Edge Function wrapper (not yet deployed)
 db/migrations Postgres schema and row-level security
-tests/        engine.test.ts (42), server.test.ts (24), remote.test.ts (8)
+tests/        engine.test.ts (42), phase2.test.ts (24), server.test.ts (24), remote.test.ts (8)
 docs/         ARCHITECTURE.md
 ```

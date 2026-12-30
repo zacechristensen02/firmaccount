@@ -111,9 +111,9 @@ describe('demo mode uses the same commands', () => {
   });
   it('every command name the screens use exists in the command list', () => {
     const used = new Set<string>();
-    for (const f of ['admin', 'assistant', 'banking', 'development', 'ledger', 'payables', 'receivables'])
+    for (const f of ['admin', 'assistant', 'banking', 'development', 'ledger', 'payables', 'phase2', 'receivables'])
       for (const m of readFileSync(new URL(`../src/ui/pages/${f}.tsx`, import.meta.url), 'utf8').matchAll(/\brun(?:<[^>]*>)?\('([a-zA-Z.]+)'/g)) used.add(m[1]);
-    expect(used.size).toBeGreaterThan(30);
+    expect(used.size).toBeGreaterThan(40);
     for (const name of used) expect(Object.keys(COMMANDS), name).toContain(name);
   });
 });

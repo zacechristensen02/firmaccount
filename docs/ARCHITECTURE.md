@@ -58,6 +58,8 @@ Not built yet: integration services, background workers, object storage.
   | Bill payment | A/P 2000 | Cash 1000 |
   | Customer invoice | A/R 1200 | revenue lines |
   | Customer receipt | Cash 1000 | A/R 1200 (applied) + Unapplied Cash 2150 |
+  | Retainage release approved | Retainage Payable 2050 | A/P 2000 (a payable, paid like any bill) |
+  | Construction draw funded | Cash 1000 | Construction Loan Payable 2500 |
   | Intercompany advance | lender: Due from 1300 · borrower: Cash | lender: Cash · borrower: Due to 2300 |
   | Bank-only item | expense (or Cash) | Cash (or income) |
 
@@ -146,8 +148,8 @@ row-level security with write privileges revoked.
 1. **Server build (finishes Phase 1 properly):** schema, command layer and tests are done locally. Remaining: apply to
    Supabase and deploy the function; verify sign-in and row-level security on the real project; an admin screen for
    linking sign-ins to users; live updates; document storage for invoice files.
-2. **Phase 2:** construction draws (eligibility, draw packages, lender templates), lien waivers, retainage release,
-   forecast overrides, PO matching.
+2. **Phase 2:** retainage release, lien waiver tracking and construction draws are built. Remaining: AI draw agent,
+   forecast overrides, lender templates, PO matching.
 3. **Phase 3:** fixed assets and depreciation, CIP capitalization and transfers, capitalized interest, recurring and
    auto-reversing entries, cash-flow statement, year-end close, NCI.
 4. **Phase 4:** leases and rent escalations, CAM/NNN, debt amortization and covenants, capital accounts, calls,

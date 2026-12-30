@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { extractInvoice, recommend, type Extraction } from '../../ai/classifier';
 import { AGING_LABELS, apAging, approvalBlocker, bucketOf, openBalance, pendingRoles } from '../../domain/ap';
 import { addDays, daysBetween } from '../../domain/core';
+import { billWaiverCheck } from '../../domain/waivers';
 import { fmt, toCents } from '../../domain/money';
 import type { Bill, BillStatus, ID, Payment } from '../../domain/types';
 import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs } from '../components';
@@ -104,13 +105,14 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const [reason, setReason] = useState(''); const [je, setJe] = useState<ID | null>(null);
   const banks = s.bankAccounts.filter((x) => b && x.entityId === b.entityId && !x.restricted);
   const [pay, setPay] = useState({ amount: '', date: asOf, method: 'ach' as Payment['method'], bankAccountId: banks[0]?.id ?? '', reference: '' });
-  const [sched, setSched] = useState(addDays(asOf, 7));
+  const [sched, setSched] = useState(addDays(asOf, 7)); const [ackWaiver, setAckWaiver] = useState(false);
   if (!b) return null;
   const v = s.vendors.find((x) => x.id === b.vendorId)!, blocker = approvalBlocker(b, me), open = openBalance(b);
   const payments = s.payments.filter((p) => p.billId === b.id);
   const reconciled = (p: Payment) => { const j = s.journal.find((x) => x.id === p.jeId); return s.bankTxns.find((t) => j?.lines.some((l) => l.id === t.matchedLineId)); };
   const name = (uid: ID) => s.users.find((u) => u.id === uid)?.name;
-  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } run('bill.pay', { billId: b.id, ...pay, amount }, `Payment of ${fmt(amount)} recorded (simulated)`); };
+  const waiver = billWaiverCheck(s, b);
+  const doPay = () => { let amount = open; try { if (pay.amount.trim()) amount = toCents(pay.amount); } catch { return; } run('bill.pay', { billId: b.id, ...pay, amount, acknowledgeMissingWaiver: !waiver.satisfied ? true : undefined }, `Payment of ${fmt(amount)} recorded (simulated)`); };
   return (
     <Modal wide title={<>{v.name} · {b.invoiceNumber} <Status s={b.status} /></>} onClose={onClose}>
       <div className="grid g2">
@@ -134,6 +136,8 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
           {b.approvals.length === 0 ? <p className="muted" style={{ margin: 0 }}>No approvals recorded.</p> : <ul className="plain">{b.approvals.map((a, i) => <li key={i}>{name(a.userId)} approved as {a.role} · {a.at.slice(0, 16).replace('T', ' ')} UTC</li>)}</ul>}
         </div>
         <div><h3>Accounting</h3>
+          {waiver.required && <p style={{ margin: '0 0 4px' }}>Lien waiver: {waiver.satisfied ? <Badge tone="ok">received</Badge> : <><Badge tone="warn">not received</Badge> <button className="link" onClick={() => { onClose(); go('retainage', { tab: 'waivers' }); }}>record it</button></>}</p>}
+          {b.kind === 'retainage_release' && <p style={{ margin: '0 0 4px' }}><Badge tone="info">retainage release</Badge> Moves previously withheld retainage into Accounts Payable; it adds no new project cost.</p>}
           {b.jeId ? <p style={{ margin: 0 }}>Liability posted: <button className="link mono" onClick={() => setJe(b.jeId!)}>{b.jeId}</button></p> : <p className="muted" style={{ margin: 0 }}>Nothing is posted until the bill is fully approved.</p>}
           {payments.map((p) => { const t = reconciled(p); return <p key={p.id} style={{ margin: '4px 0 0' }}>{p.date} · {fmt(p.amount)} by {p.method.toUpperCase()} {p.reference} <Badge tone="warn">simulated</Badge> · <button className="link mono" onClick={() => setJe(p.jeId)}>{p.jeId}</button> · {t ? <Badge tone="ok">reconciled to {t.id}</Badge> : <button className="link" onClick={() => { onClose(); go('reconciliation', { bank: p.bankAccountId }); }}>not reconciled — open reconciliation</button>}</p>; })}
         </div>
@@ -152,7 +156,8 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <Field label="Bank account"><select value={pay.bankAccountId} onChange={(e) => setPay({ ...pay, bankAccountId: e.target.value })}>{s.bankAccounts.filter((x) => !x.restricted && (me.entityIds === 'all' || me.entityIds.includes(x.entityId))).map((x) => <option key={x.id} value={x.id}>{x.name} ••{x.last4}{x.entityId !== b.entityId ? ' (other entity)' : ''}</option>)}</select></Field>
             <Field label="Reference"><input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Check no. / trace" /></Field>
           </div>
-          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={doPay}>Record simulated payment</button>
+          {!waiver.satisfied && <label className="note warn row" style={{ marginTop: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={ackWaiver} onChange={(e) => setAckWaiver(e.target.checked)} /><span><strong>Lien waiver missing.</strong> {waiver.missing}. Tick to pay without it; the acknowledgement is recorded on the payment and in the audit log.</span></label>}
+          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={doPay} disabled={!waiver.satisfied && !ackWaiver}>Record simulated payment</button>
             {b.status === 'approved' && <><input type="date" value={sched} onChange={(e) => setSched(e.target.value)} aria-label="Schedule date" /><button className="btn" onClick={() => run('bill.schedule', { billId: b.id, date: sched }, 'Payment scheduled')}>Schedule</button></>}
             <span className="muted small">Records Dr A/P, Cr Cash. No bank or payment provider is contacted.</span></div></>}
         {b.status === 'paid' && <p className="muted" style={{ margin: 0 }}>Paid in full{b.retainageHeld > 0 ? `; ${fmt(b.retainageHeld)} retainage remains held (release workflow is planned)` : ''}.</p>}
