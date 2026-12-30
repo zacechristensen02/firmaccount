@@ -17,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 130 tests: accounting engine (42), Phase 2 (35), Phase 3 (21), server and database (24), database mode in the browser (8)
+npm test           # 145 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -60,6 +60,13 @@ Phase 2, using the demo data on Payson Flex Industrial:
     components appear in the register.
 16. **Accounting → Fixed Assets** — see the register tie to the ledger, post November depreciation for Geneva and
     Freedom on the **Monthly depreciation** tab, and dispose of an asset to see the gain or loss.
+17. **Reporting → Financial Statements → Cash flows** — the indirect-method statement for any date range, with a check
+    line proving beginning cash plus net change equals ending cash. Narrow the entity selector to see one entity.
+18. **Accounting → Recurring Entries** — review and post the software accrual that is due (it posts its own reversal for
+    1 January), or create a recurring entry of your own.
+19. **Accounting → Month-End Close → Year-end close** — the demo year cannot be closed yet and the page says why. To try it:
+    create an entity, post a journal entry dated in 2025, lock months through 2025-12, set the fiscal year to 2025 and
+    close it as Riley. Ask to reopen it, then approve as Jordan (executive).
 
 Phase 3 follows general accounting practice. It has not been reviewed by a CPA and makes no claim of GAAP or tax compliance.
 
@@ -101,9 +108,10 @@ hosted Supabase project yet.**
   **Written but never run**: it needs a Supabase project.
 - `db/migrations/0004_snapshot.sql` — `app_snapshot()`: one call that returns every row the signed-in person may read.
 - `db/migrations/0005_phase2_draws_retainage_waivers.sql` — Phase 2 tables and rules, and the snapshot updated to include them.
-- `src/commands.ts` — the closed list of 55 operations (shared by the browser demo and the server).
+- `src/commands.ts` — the closed list of 62 operations (shared by the browser demo and the server).
 - `db/migrations/0006_forecast_overrides.sql` — forecast override columns on budget lines.
 - `db/migrations/0007_phase3_interest_fixed_assets.sql` — interest accruals, placed-in-service transfers, fixed assets and depreciation runs.
+- `db/migrations/0008_phase3_close_recurring.sql` — year-end closes, recurring templates, and the closing-entry exception to the period lock.
 - `src/data/` — `AppStore`, the single interface every screen uses. `LocalAppStore` runs commands in the browser (demo);
   `RemoteAppStore` sends them to the server and reloads the snapshot. `supabase.ts` is the Supabase glue and
   `src/ui/RemoteGate.tsx` the sign-in screen (email + password, authenticator code if enrolled) — **both written but
@@ -132,7 +140,7 @@ rule, rollback, and the database constraints with the application bypassed.
 ```bash
 npm i -g supabase
 supabase link --project-ref <ref>
-supabase db push                                  # applies db/migrations 0001–0007 in order (copy them to supabase/migrations first)
+supabase db push                                  # applies db/migrations 0001–0008 in order (copy them to supabase/migrations first)
 npm run build:function                            # bundles the engine into supabase/functions/command/engine.js
 supabase functions deploy command
 supabase secrets set APP_ORIGIN=https://<your-app-host>
@@ -165,7 +173,7 @@ src/domain/   accounting engine and business rules (no UI, no framework)
   seed.ts       fictional company, built by running transactions through the engine
 src/ai/       invoice coding, Q&A and draw review engines behind a provider interface (rules engine today)
 src/ui/       React application (pages/, components.tsx, nav.ts drives navigation and the checklist)
-src/commands.ts  the 55 named operations
+src/commands.ts  the 62 named operations
 src/data/     AppStore (demo + database implementations), row mapping, Supabase glue
 server/       transactional executor and persistence (framework-free; tested on PGlite)
 supabase/     Edge Function wrapper (not yet deployed)

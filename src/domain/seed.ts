@@ -13,6 +13,7 @@ import { postDepreciation, depreciationPreview, registerAsset } from './fixedAss
 import { interestPreview, postInterest } from './interest';
 import { approveRelease, requestRelease } from './retainage';
 import { recordWaiver } from './waivers';
+import { createTemplate, postRecurring } from './recurring';
 import { emptyState } from './store';
 import type { Bill, CostCategory, EntityKind, ID, Role, State } from './types';
 
@@ -245,7 +246,10 @@ export function seedState(): State {
   opex('E-FREEDOM', V.insurance, 'SPI-F', '6300', 2900, 'Property insurance installment');
   for (const m of months) {
     for (const [e, tax, interest, principal] of [['E-GENEVA', 17650, 92625, 19400], ['E-FREEDOM', 6830, 31467, 7100]] as const) {
-      postEntry(s, riley, { entityId: e, date: `${m}-28`, memo: `Property tax accrual — ${m}`, kind: 'adjusting', idempotencyKey: `tax:${e}:${m}`, lines: [{ accountNumber: '6200', debit: usd(tax) }, { accountNumber: '2100', credit: usd(tax) }] });
+      // The property tax accrual is a recurring entry: the template is created once, and each month's occurrence is reviewed and posted.
+      const tpl = s.recurringTemplates.find((t) => t.entityId === e) ?? createTemplate(s, riley, { entityId: e, name: 'Property tax accrual', memo: 'Property tax accrual', frequency: 'monthly', dayOfMonth: 28, startPeriod: months[0], autoReverse: false,
+        lines: [{ accountNumber: '6200', debit: usd(tax), credit: 0 }, { accountNumber: '2100', debit: 0, credit: usd(tax) }] });
+      postRecurring(s, riley, { templateId: tpl.id, period: m });
       postEntry(s, riley, { entityId: e, date: `${m}-01`, memo: `Mortgage payment — ${m}`, idempotencyKey: `debt:${e}:${m}`, lines: [{ accountNumber: '7000', debit: usd(interest), memo: 'Interest' }, { accountNumber: '2600', debit: usd(principal), memo: 'Principal' }, { accountNumber: '1000', credit: usd(interest + principal), memo: 'LOAN PAYMENT' }] });
     }
   }
@@ -282,6 +286,10 @@ export function seedState(): State {
     addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: addDays(c.je.date, 2), amount: c.signed, description: `CHECK PAID FRONT RANGE UTILITIES [SIMULATED ${c.line.id}]`, source: 'simulated_feed', simulatedFromLineId: c.line.id });
   addBankTxn(s, riley, { bankAccountId: 'BANK-PAYSON', date: '2026-12-18', amount: usd(-45), description: 'MONTHLY ANALYSIS FEE [SIMULATED]', source: 'simulated_feed' });
   addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: '2026-12-19', amount: usd(-30), description: 'WIRE FEE [SIMULATED]', source: 'simulated_feed' });
+
+  // An auto-reversing accrual left for a person to review on the Recurring Entries page (nothing is posted for it here).
+  createTemplate(s, riley, { entityId: 'E-MGMT', name: 'Unbilled software subscriptions', memo: 'Accrue software subscriptions not yet invoiced', frequency: 'monthly', dayOfMonth: 15, startPeriod: '2026-12', autoReverse: true,
+    lines: [{ accountNumber: '6600', debit: usd(1850), credit: 0, memo: 'Estimate' }, { accountNumber: '2100', debit: 0, credit: usd(1850) }] });
 
   // ---------- Fixed asset register: the two stabilized properties, listed so the register equals their opening ledger balances ----------
   const asset = (entityId: ID, propertyId: ID, name: string, category: Parameters<typeof registerAsset>[2]['category'], cost: number, inService: string, life: number, opening: number) =>

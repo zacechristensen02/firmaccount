@@ -21,14 +21,14 @@ export const isPeriodClosed = (s: State, entityId: ID, date: ISODate): boolean =
  * if anything here throws, no part of the entry (or of the calling workflow) is kept.
  * Idempotent: a repeated idempotencyKey returns the entry already posted instead of posting twice.
  */
-export function postEntry(s: State, actor: User, input: EntryInput): JournalEntry {
+export function postEntry(s: State, actor: User, input: EntryInput, internal: { /** year-end closing entries are dated in a period that is already locked; no command can set this */ allowClosedPeriod?: boolean } = {}): JournalEntry {
   assertAccess(actor, input.entityId);
   must(s.entities.find((e) => e.id === input.entityId), `Entity ${input.entityId}`);
   if (input.idempotencyKey && s.idempotency[input.idempotencyKey]) {
     return must(s.journal.find((j) => j.id === s.idempotency[input.idempotencyKey!]), 'Idempotent entry');
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(Date.parse(input.date))) fail('bad_date', `Invalid date "${input.date}"`);
-  if (isPeriodClosed(s, input.entityId, input.date))
+  if (!internal.allowClosedPeriod && isPeriodClosed(s, input.entityId, input.date))
     fail('period_closed', `Period ${periodOf(input.date)} is closed for this entity (closed through ${s.closedThrough[input.entityId]})`);
   if (!input.memo.trim()) fail('memo_required', 'A journal entry needs a memo');
   if (input.lines.length < 2) fail('too_few_lines', 'A journal entry needs at least two lines');
@@ -61,9 +61,24 @@ export function postEntry(s: State, actor: User, input: EntryInput): JournalEntr
 }
 
 /** Manual entries are restricted to accounting staff. System postings (bills, payments…) carry their own permission checks. */
-export function postManualEntry(s: State, actor: User, input: EntryInput): JournalEntry {
+export function postManualEntry(s: State, actor: User, input: EntryInput & { autoReverse?: boolean }): JournalEntry {
   assertRole(actor, 'post manual journal entries', 'accounting', 'controller');
-  return postEntry(s, actor, { ...input, source: { type: 'manual' } });
+  const { autoReverse, ...entry } = input;
+  const je = postEntry(s, actor, { ...entry, source: { type: 'manual' } });
+  if (autoReverse) postAutoReversal(s, actor, je);
+  return je;
+}
+/**
+ * Posts the reversal of an accrual on the first day of the following month, in the same atomic operation as the accrual.
+ * The person who marks an entry "auto-reverse" is authorizing both postings; if the reversal cannot post, neither is kept.
+ */
+export function postAutoReversal(s: State, actor: User, orig: JournalEntry): JournalEntry {
+  const [y, m] = orig.date.split('-').map(Number), d = new Date(Date.UTC(y, m, 1));
+  const date = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`;
+  const rev = postEntry(s, actor, { entityId: orig.entityId, date, memo: `Automatic reversal of ${orig.id}: ${orig.memo}`, kind: 'reversing', source: { type: 'reversal', id: orig.id },
+    lines: orig.lines.map((l) => ({ accountNumber: l.accountId.split(':')[1], debit: l.credit, credit: l.debit, memo: l.memo, projectId: l.projectId, costCodeId: l.costCodeId, propertyId: l.propertyId, counterpartyEntityId: l.counterpartyEntityId })) });
+  rev.reversesId = orig.id; orig.reversedById = rev.id;
+  return rev;
 }
 
 /** Posted entries are never edited or deleted. Corrections are made by posting a linked reversing entry. */
@@ -101,13 +116,14 @@ export function reopenPeriod(s: State, actor: User, entityId: ID, through: strin
 
 // ---------------------------------------------------------------- Reporting (always derived from journal lines)
 export interface FlatLine { je: JournalEntry; line: JournalLine; account: Account }
-export function flatLines(s: State, entityIds: ID[], opts: { from?: ISODate; to?: ISODate } = {}): FlatLine[] {
+export function flatLines(s: State, entityIds: ID[], opts: { from?: ISODate; to?: ISODate; /** leave out year-end closing entries */ excludeClosing?: boolean } = {}): FlatLine[] {
   const set = new Set(entityIds), acct = new Map(s.accounts.map((a) => [a.id, a]));
   const out: FlatLine[] = [];
   for (const je of s.journal) {
     if (!set.has(je.entityId)) continue;
     if (opts.from && je.date < opts.from) continue;
     if (opts.to && je.date > opts.to) continue;
+    if (opts.excludeClosing && je.kind === 'closing') continue;
     for (const line of je.lines) out.push({ je, line, account: acct.get(line.accountId)! });
   }
   return out;
@@ -121,7 +137,7 @@ export function accountBalance(s: State, accountIdValue: ID, to?: ISODate, from?
     if (je.entityId !== a.entityId || (to && je.date > to) || (from && je.date < from)) continue;
     for (const l of je.lines) if (l.accountId === a.id) net += l.debit - l.credit;
   }
-  return net * naturalSign(a.type);
+  return net * naturalSign(a.type) + 0;
 }
 
 export interface BalanceRow {
@@ -133,7 +149,7 @@ export interface BalanceRow {
  * Aggregates balances by account number across entities. With more than one entity and `eliminate`,
  * intercompany / investment / capital lines whose counterparty is inside the group are removed.
  */
-export function balances(s: State, entityIds: ID[], opts: { from?: ISODate; to?: ISODate; eliminate?: boolean } = {}): BalanceRow[] {
+export function balances(s: State, entityIds: ID[], opts: { from?: ISODate; to?: ISODate; eliminate?: boolean; excludeClosing?: boolean } = {}): BalanceRow[] {
   const group = new Set(entityIds), rows = new Map<string, BalanceRow>();
   for (const { line, account: a } of flatLines(s, entityIds, opts)) {
     let r = rows.get(a.number);
@@ -159,7 +175,7 @@ export function trialBalance(s: State, entityIds: ID[], to?: ISODate): TrialBala
 
 export interface IncomeStatement { revenue: BalanceRow[]; expenses: BalanceRow[]; totalRevenue: Cents; totalExpenses: Cents; netIncome: Cents; noi: Cents }
 export function incomeStatement(s: State, entityIds: ID[], from: ISODate | undefined, to: ISODate | undefined): IncomeStatement {
-  const rows = balances(s, entityIds, { from, to });
+  const rows = balances(s, entityIds, { from, to, excludeClosing: true });   // a closed year still reports its revenue and expenses
   const revenue = rows.filter((r) => r.type === 'revenue'), expenses = rows.filter((r) => r.type === 'expense');
   const totalRevenue = revenue.reduce((a, r) => a + r.net, 0), totalExpenses = expenses.reduce((a, r) => a + r.net, 0);
   const noi = revenue.filter((r) => r.role === 'rental_revenue').reduce((a, r) => a + r.net, 0) - expenses.filter((r) => r.role === 'opex').reduce((a, r) => a + r.net, 0);
@@ -168,7 +184,7 @@ export function incomeStatement(s: State, entityIds: ID[], from: ISODate | undef
 
 export interface BalanceSheet {
   assets: BalanceRow[]; liabilities: BalanceRow[]; equity: BalanceRow[];
-  /** Revenue less expenses to date. No closing entries are posted in this build, so this is shown as one equity line. */
+  /** Revenue less expenses not yet closed to Retained Earnings (3200): everything since the last year-end close. */
   unclosedEarnings: Cents;
   totalAssets: Cents; totalLiabilities: Cents; totalEquity: Cents;
   /** totalAssets − (totalLiabilities + totalEquity). Must be 0; a non-zero value means eliminations do not offset. */

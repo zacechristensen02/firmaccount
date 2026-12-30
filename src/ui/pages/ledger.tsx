@@ -125,7 +125,7 @@ export function JournalEntries() {
         <button className="btn" onClick={() => setCreating('ic')}>Intercompany transfer</button><button className="btn primary" onClick={() => setCreating('je')}>New journal entry</button>
       </PageHead>
       <div className="row"><input placeholder="Search memo or entry id" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
-        <select value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">All sources</option>{['manual', 'opening', 'bill', 'bill_payment', 'ar_invoice', 'ar_receipt', 'intercompany', 'loan_draw', 'bank', 'reversal'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</select>
+        <select value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">All sources</option>{['manual', 'opening', 'bill', 'bill_payment', 'ar_invoice', 'ar_receipt', 'intercompany', 'loan_draw', 'bank', 'reversal', 'interest', 'placed_in_service', 'depreciation', 'asset_disposal', 'recurring', 'year_end_close'].map((t) => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}</select>
         <span className="muted small">{rows.length} entries</span>
         <CopyCsv toast={toast} header={['Entry', 'Date', 'Entity', 'Memo', 'Source', 'Amount']} rows={rows.map((j) => [j.id, j.date, s.entities.find((e) => e.id === j.entityId)?.name ?? '', j.memo, j.source.type, total(j) / 100])} /></div>
       <Card>
@@ -145,7 +145,7 @@ export function JournalEntries() {
 
 function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: ID) => void }) {
     const { s, scope, run, asOf, toast } = useCtx();
-    const [entityId, setEntityId] = useState(scope[0]); const [date, setDate] = useState(asOf); const [memo, setMemo] = useState(''); const [kind, setKind] = useState<'standard' | 'adjusting'>('standard');
+    const [entityId, setEntityId] = useState(scope[0]); const [date, setDate] = useState(asOf); const [memo, setMemo] = useState(''); const [kind, setKind] = useState<'standard' | 'adjusting'>('standard'); const [autoReverse, setAutoReverse] = useState(false);
     const [lines, setLines] = useState<DraftLine[]>([{ accountNumber: '6600', debit: '', credit: '', memo: '' }, { accountNumber: '1000', debit: '', credit: '', memo: '' }]);
     const parse = (v: string) => { try { return v.trim() ? toCents(v) : 0; } catch { return NaN; } };
     const dr = lines.reduce((a, l) => a + parse(l.debit), 0), cr = lines.reduce((a, l) => a + parse(l.credit), 0);
@@ -153,7 +153,7 @@ function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: I
     const set = (i: number, p: Partial<DraftLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
     const post = () => {
       if (Number.isNaN(dr) || Number.isNaN(cr)) return toast('One of the amounts is not a valid dollar amount', 'error');
-      run<{ id: string }>('journal.postManual', { entityId, date, memo, kind, lines: lines.filter((l) => l.debit.trim() || l.credit.trim()).map((l) => ({ accountNumber: l.accountNumber, debit: parse(l.debit), credit: parse(l.credit), memo: l.memo || undefined })) }, 'Journal entry posted').then((je) => { if (je) onPosted(je.id); });
+      run<{ id: string }>('journal.postManual', { entityId, date, memo, kind, autoReverse, lines: lines.filter((l) => l.debit.trim() || l.credit.trim()).map((l) => ({ accountNumber: l.accountNumber, debit: parse(l.debit), credit: parse(l.credit), memo: l.memo || undefined })) }, 'Journal entry posted').then((je) => { if (je) onPosted(je.id); });
     };
     return (
       <Modal wide title="New journal entry" onClose={onClose} foot={<><span className={dr === cr && dr > 0 ? 'pos' : 'neg'} style={{ marginRight: 'auto' }}>Debits {fmt(dr || 0)} · Credits {fmt(cr || 0)} · {dr === cr ? 'in balance' : `out of balance by ${fmt(Math.abs(dr - cr) || 0)}`}</span><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={post}>Post entry</button></>}>
@@ -162,6 +162,7 @@ function NewEntry({ onClose, onPosted }: { onClose: () => void; onPosted: (id: I
           <Field label="Date"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label="Type"><select value={kind} onChange={(e) => setKind(e.target.value as 'standard' | 'adjusting')}><option value="standard">Standard</option><option value="adjusting">Adjusting</option></select></Field>
           <Field label="Memo"><input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="What this entry records" /></Field>
+          <label className="row"><input type="checkbox" checked={autoReverse} onChange={(e) => setAutoReverse(e.target.checked)} /> Also post the reversal on the first day of the next month (for accruals)</label>
         </div>
         <table><thead><tr><th>Account</th><th>Line memo</th><th className="num">Debit</th><th className="num">Credit</th><th /></tr></thead><tbody>
           {lines.map((l, i) => <tr key={i}>

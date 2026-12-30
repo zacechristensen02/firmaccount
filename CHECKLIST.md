@@ -23,17 +23,17 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 130 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 145 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests and 21 Phase 3 tests (below).
+and database tests, 35 Phase 2 tests and 36 Phase 3 tests (below).
 
 ## Server build (branch `server-build`)
 
 | Step | Status |
 | --- | --- |
 | 1. Apply migrations to Supabase | **Not done** — no project available. Migrations apply cleanly to local Postgres. |
-| 2. Tables for every sub-ledger | **Done.** 43 tables (7 added in Phase 3; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
+| 2. Tables for every sub-ledger | **Done.** 46 tables (10 added in Phase 3; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
 | 3. Supabase Auth sign-in | **Written, never run.** Sign-in screen with email + password and an authenticator-code step. No project to test against. Linking a sign-in to an application user is a manual database step; there is no admin screen for it. |
 | 4. Writes only through server functions | **Done and tested locally.** 35 commands, one transaction each, row-level security read-only, direct writes revoked. Edge Function wrapper written but never run. |
 | 4b. Reads | **Done and tested locally.** `app_snapshot()` returns what the caller may read in one call. |
@@ -116,7 +116,7 @@ Limits of what was built:
 
 ## Phase 3 — native accounting (branch `phase-3`)
 
-Steps 1–3 of six are built. Steps 4–6 have not been started.
+All six steps are built.
 
 **This follows general accounting practice. It has not been reviewed by a CPA, and makes no claim of GAAP or tax
 compliance. Book figures only: tax depreciation and cost segregation are out of scope.**
@@ -126,9 +126,9 @@ compliance. Book figures only: tax depreciation and cost segregation are out of 
 | 1. Capitalized interest during construction | **Done** | Development → Capitalized Interest |
 | 2. Placing a project in service | **Done** | Development → Place in Service |
 | 3. Fixed asset register and depreciation | **Done** | Accounting → Fixed Assets |
-| 4. Statement of cash flows | Not started | — |
-| 5. Year-end close | Not started | — |
-| 6. Recurring and auto-reversing entries | Not started | — |
+| 4. Statement of cash flows | **Done** | Reporting → Financial Statements → Cash flows |
+| 5. Year-end close | **Done** | Accounting → Month-End Close |
+| 6. Recurring and auto-reversing entries | **Done** | Accounting → Recurring Entries; Journal Entries → New journal entry |
 
 What works:
 - Interest: each month is calculated from the loan's daily ledger balance (actual days ÷ 360) and shown with its working
@@ -145,10 +145,35 @@ What works:
   posting, posts one entry per entity, and cannot post a month twice; skipped months are caught up and flagged. Disposal
   removes cost and accumulated depreciation and records the gain or loss. The two stabilized demo properties are in the
   register and tie to their ledger balances.
-- Seven new commands, working in demo mode and database mode; migration 0007 (seven tables, same integrity rules, read-only
-  row-level security). Two new tie-outs on Month-End Close: register cost and register accumulated depreciation.
+- Two new tie-outs on Month-End Close: register cost and register accumulated depreciation.
+
+- Cash flows: indirect method for any date range, by entity or consolidated (intercompany eliminated). Ending cash is read
+  from the ledger and compared with beginning cash plus the three sections; the check line is tested at zero for every
+  entity, the whole group and a partial group over six date ranges, before and after every Phase 3 workflow. Construction
+  cost is shown when paid; the unpaid part, interest added to the loan, and transfers out of Construction in Progress are
+  listed as non-cash items.
+- Year-end close: one closing entry per entity per calendar year moves revenue and expense to Retained Earnings (3200),
+  dated 31 December. Refused while the year is unfinished, any month is unlocked, the prior year is unclosed, or any
+  tie-out check fails. Income statements for a closed year are unchanged. Reopening is requested with a reason and
+  approved by a different person with the executive role; approval reverses the closing entry.
+- Recurring entries: monthly, quarterly or annual templates. Each occurrence is listed on its date and posts only when a
+  person posts it (amounts adjustable per occurrence) or skips it with a reason. An accrual, recurring or manual, can be
+  marked to reverse on the first day of the next month; both entries post together or not at all. The demo's property tax
+  accrual is now a template with its six months posted from it.
+- Fourteen new commands in Phase 3 (62 in total), working in demo mode and database mode; migrations 0007 and 0008.
 
 Limits of what was built:
+- The fiscal year is the calendar year. Distributions are not closed to retained earnings. There is no income summary
+  account and no 13th period for audit adjustments.
+- In the demo company no year can be closed yet: 2026 has not ended and its last two months are open. The page shows why.
+- The database lets a closing entry post into locked months; it is limited to entries the year-end workflow creates,
+  dated 31 December.
+- Cash flow statement: interest and taxes paid are not shown separately; restricted cash is combined with cash; unpaid
+  construction cost is identified by invoice, so construction cost entered by journal entry counts as paid.
+- A recurring entry's accounts and amounts cannot be edited after saving (pause it and create a new one). Templates are
+  fixed amounts; there are no formulas or allocations.
+- An auto-reversal is posted immediately with a date in the next month, so it appears in the journal as a future-dated
+  entry until that day; reports dated before it do not include it.
 - A month can be posted only after it has ended, so December cannot be posted until January 1.
 - One rate per month. A floating rate that resets mid-month is entered as a single rate by hand; there is no rate index feed.
 - Interest is calculated for construction loans only. Permanent loan interest is still posted by journal entry.
@@ -167,12 +192,12 @@ Demo figures that moved (consolidated, all dates): total assets $56,519,598.00 �
 $865,568.00 → $474,291.95 (four months of depreciation, $391,276.05); accumulated depreciation $2,300,000.00 →
 $2,691,276.05; Payson loan balance $2,600,000.00 → $2,610,373.96 and availability $6,800,000.00 → $6,789,626.04 (two months
 of interest, $10,373.96, added from the interest reserve); Construction in Progress $9,917,400.00 → $9,927,773.96.
-NOI, the Payson budget, forecast and variance are unchanged.
+NOI, the Payson budget, forecast and variance are unchanged. Steps 4–6 moved no figures.
 
 ## Planned (not started)
 
 Phase 2 remainder: lender draw templates, purchase-order matching, monthly forecast cash-flow curves.
-Phase 3 remainder: statement of cash flows, year-end close, recurring and auto-reversing entries, cash-basis reporting.
+Phase 3 remainder: cash-basis reporting, non-calendar fiscal years, close checklist, noncontrolling interests.
 Phase 4: leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,
 distributions, investor accounts, waterfalls, cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform: Supabase database and authentication, server-side API, document storage and OCR, email intake, live LLM provider,

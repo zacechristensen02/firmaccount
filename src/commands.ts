@@ -11,7 +11,9 @@ import { createDraw, fundDraw, lenderApproveDraw, submitDraw, updateDraw, voidDr
 import { approveRelease, rejectRelease, requestRelease } from './domain/retainage';
 import { approveTransfer, disposeAsset, postDepreciation, proposeTransfer, registerAsset, rejectTransfer } from './domain/fixedAssets';
 import { postInterest } from './domain/interest';
+import { createTemplate, postRecurring, setTemplateActive, skipRecurring } from './domain/recurring';
 import { DomainError, type State, type User } from './domain/types';
+import { closeYear, decideReopen, requestReopen } from './domain/yearEnd';
 import { markWaiverReceived, recordWaiver } from './domain/waivers';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -40,7 +42,8 @@ export const COMMANDS: Record<string, Command> = {
   'workflow.setTiers': { shape: { tiers: 'a' }, run: (s, a, i) => setApprovalTiers(s, a, i.tiers) },
   'account.create': { shape: { entityId: 's', number: 's', name: 's', type: 's' }, run: (s, a, i) => createAccount(s, a, i as any) },
   'account.setActive': { shape: { id: 's', active: 'b' }, run: (s, a, i) => setAccountActive(s, a, i.id, i.active) },
-  'journal.postManual': { shape: { entityId: 's', date: 's', memo: 's', kind: 's?', lines: 'a' }, run: (s, a, i) => postManualEntry(s, a, { entityId: i.entityId, date: i.date, memo: i.memo, kind: i.kind === 'adjusting' ? 'adjusting' : 'standard', lines: i.lines }) },
+  // The kind is limited to standard or adjusting here: a client can never post a closing entry or reach a closed period.
+  'journal.postManual': { shape: { entityId: 's', date: 's', memo: 's', kind: 's?', lines: 'a', autoReverse: 'b?' }, run: (s, a, i) => postManualEntry(s, a, { entityId: i.entityId, date: i.date, memo: i.memo, kind: i.kind === 'adjusting' ? 'adjusting' : 'standard', lines: i.lines, autoReverse: i.autoReverse === true }) },
   'journal.reverse': { shape: { jeId: 's', date: 's', reason: 's' }, run: (s, a, i) => reverseEntry(s, a, i.jeId, i.date, i.reason) },
   'period.close': { shape: { entityId: 's', through: 's' }, run: (s, a, i) => closePeriod(s, a, i.entityId, i.through) },
   'period.reopen': { shape: { entityId: 's', through: 's?' }, run: (s, a, i) => reopenPeriod(s, a, i.entityId, i.through ?? null) },
@@ -96,6 +99,13 @@ export const COMMANDS: Record<string, Command> = {
   'asset.register': { shape: { entityId: 's', name: 's', category: 's', cost: 'i', inServiceDate: 's', usefulLifeMonths: 'i', openingAccumulated: 'i', openingAsOf: 's', propertyId: 's?' }, run: (s, a, i) => registerAsset(s, a, i as any) },
   'depreciation.post': { shape: { entityId: 's', period: 's', expectedTotal: 'i' }, run: (s, a, i) => postDepreciation(s, a, i as any) },
   'asset.dispose': { shape: { assetId: 's', date: 's', proceeds: 'i', note: 's' }, run: (s, a, i) => disposeAsset(s, a, i as any) },
+  'year.close': { shape: { entityId: 's', fiscalYear: 'i' }, run: (s, a, i) => closeYear(s, a, i as any) },
+  'year.requestReopen': { shape: { closeId: 's', reason: 's' }, run: (s, a, i) => requestReopen(s, a, i as any) },
+  'year.decideReopen': { shape: { closeId: 's', approve: 'b' }, run: (s, a, i) => decideReopen(s, a, i as any) },
+  'recurring.create': { shape: { entityId: 's', name: 's', memo: 's', frequency: 's', dayOfMonth: 'i', startPeriod: 's', endPeriod: 's?', autoReverse: 'b', lines: 'a' }, run: (s, a, i) => createTemplate(s, a, i as any) },
+  'recurring.setActive': { shape: { templateId: 's', active: 'b' }, run: (s, a, i) => setTemplateActive(s, a, i as any) },
+  'recurring.post': { shape: { templateId: 's', period: 's', lines: 'a?' }, run: (s, a, i) => postRecurring(s, a, i as any) },
+  'recurring.skip': { shape: { templateId: 's', period: 's', reason: 's' }, run: (s, a, i) => skipRecurring(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

@@ -87,7 +87,7 @@ variance               = revised budget − forecast at completion
 Approving a bill moves cost from remaining commitment to incurred and leaves the forecast unchanged; paying it changes
 neither (tested). Pending change orders are displayed but excluded until approved.
 
-## Native accounting (Phase 3, steps 1–3)
+## Native accounting (Phase 3)
 
 General accounting practice; not reviewed by a CPA. Book figures only.
 
@@ -102,6 +102,18 @@ General accounting practice; not reviewed by a CPA. Book figures only.
 - **Depreciation**: the schedule is a pure function of the asset (`scheduledAccumulated(asset, month)`), so a run's amount
   is always "schedule through this month less what is already posted". That makes skipped months catch up, makes a
   repeat run post nothing, and ends every asset exactly at cost with no rounding drift.
+- **Cash flows** (`domain/cashflow.ts`): one pass over journal lines gives each non-cash account's change for the range.
+  Every balance-sheet account is assigned to a section (by control role, otherwise by type), so the sections must sum to
+  the change in cash; ending cash is accumulated separately from the cash accounts, which makes `check` a real test.
+  Payables are split into construction and operating by the invoice each posting or payment belongs to.
+- **Year-end close** (`domain/yearEnd.ts`): the closing entry has kind `closing`. `incomeStatement` and `cashFlow` skip
+  that kind; the balance sheet and trial balance include it. `postEntry` takes an internal flag to post into a locked
+  month; no command exposes it, and the database allows it only for `kind = 'closing'`, which constraints tie to the
+  year-end source and a 31 December date.
+- **Recurring entries** (`domain/recurring.ts`): a template stores lines; "due" is computed (occurrences to date that are
+  neither posted nor skipped) and nothing is stored until a person posts. An occurrence's idempotency key is
+  `recurring:<template>:<month>`. Auto-reversal posts the mirror entry on the first of the next month in the same
+  transaction.
 - **Tie-outs**: register cost = Land + Buildings; register accumulated = Accumulated Depreciation; funded draws +
   reserve interest = the construction loan balance.
 
@@ -151,7 +163,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-43 tables in seven files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+46 tables in eight files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.
@@ -168,8 +180,8 @@ row-level security with write privileges revoked.
    linking sign-ins to users; live updates; document storage for invoice files.
 2. **Phase 2:** built — retainage release, lien waiver tracking, construction draws, draw review agent, forecast
    overrides. Remaining: lender templates, PO matching, forecast cash-flow curves.
-3. **Phase 3:** built — capitalized interest, placing in service, fixed asset register and depreciation. Remaining:
-   cash-flow statement, year-end close, recurring and auto-reversing entries, NCI.
+3. **Phase 3:** built — capitalized interest, placing in service, fixed assets and depreciation, cash-flow statement,
+   year-end close, recurring and auto-reversing entries. Remaining: NCI, cash-basis reporting, non-calendar fiscal years.
 4. **Phase 4:** leases and rent escalations, CAM/NNN, debt amortization and covenants, capital accounts, calls,
    distributions, waterfalls, forecasting.
 5. **Integrations**, in order of leverage: Plaid (bank feeds) → email/OCR intake → QuickBooks Online (integration mode) →

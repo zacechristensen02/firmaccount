@@ -54,6 +54,8 @@ export const COLLECTIONS: Collection[] = [
   { key: 'serviceTransfers', table: 'service_transfers', children: [{ field: 'components', table: 'service_transfer_components', fk: 'transfer_id', mode: 'replace' }] },
   { key: 'fixedAssets', table: 'fixed_assets' },
   { key: 'depreciationRuns', table: 'depreciation_runs', children: [{ field: 'lines', table: 'depreciation_run_lines', fk: 'run_id', mode: 'append' }] },
+  { key: 'yearCloses', table: 'year_closes' },
+  { key: 'recurringTemplates', table: 'recurring_templates', children: [{ field: 'lines', table: 'recurring_template_lines', fk: 'template_id', mode: 'append' }] },
   { key: 'arInvoices', table: 'ar_invoices', children: [{ field: 'lines', table: 'ar_invoice_lines', fk: 'invoice_id', mode: 'append' }] },
   { key: 'receipts', table: 'receipts', children: [{ field: 'applications', table: 'receipt_applications', fk: 'receipt_id', mode: 'append' }] },
   { key: 'bankTxns', table: 'bank_transactions' },

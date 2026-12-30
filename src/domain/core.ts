@@ -109,6 +109,7 @@ export const COA_TEMPLATE: [string, string, AccountType, AccountRole?][] = [
   ['2600', 'Mortgage Notes Payable', 'liability', 'debt'],
   ['3000', 'Contributed Capital', 'equity', 'capital'],
   ['3100', 'Distributions', 'equity', 'distributions'],
+  ['3200', 'Retained Earnings', 'equity', 'retained_earnings'],
   ['4000', 'Rental Revenue', 'revenue', 'rental_revenue'],
   ['4100', 'Tenant Reimbursements (CAM/NNN)', 'revenue', 'rental_revenue'],
   ['4200', 'Development Fee Revenue', 'revenue', 'other_revenue'],

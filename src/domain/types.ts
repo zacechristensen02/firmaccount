@@ -18,7 +18,7 @@ export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expens
 export type AccountRole =
   | 'cash' | 'restricted_cash' | 'ar' | 'ic_receivable' | 'land' | 'cip' | 'building' | 'accum_dep' | 'investment'
   | 'ap' | 'retainage' | 'unapplied_cash' | 'deposits' | 'ic_payable' | 'debt' | 'capital' | 'distributions'
-  | 'rental_revenue' | 'other_revenue' | 'opex' | 'interest' | 'depreciation' | 'ga' | 'inventory' | 'disposal';
+  | 'rental_revenue' | 'other_revenue' | 'opex' | 'interest' | 'depreciation' | 'ga' | 'inventory' | 'disposal' | 'retained_earnings';
 export interface Account {
   id: ID; entityId: ID; number: string; name: string; type: AccountType; role?: AccountRole; active: boolean;
 }
@@ -31,10 +31,11 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
-  kind: 'standard' | 'adjusting' | 'reversing' | 'opening';
+  /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
+  kind: 'standard' | 'adjusting' | 'reversing' | 'opening' | 'closing';
   source: { type: JournalSource; id?: ID };
   lines: JournalLine[];
   postedAt: string; postedBy: ID; idempotencyKey?: string;
@@ -158,6 +159,19 @@ export interface FixedAsset {
 }
 export interface DepreciationRun { id: ID; entityId: ID; period: string; total: Cents; lines: { assetId: ID; amount: Cents }[]; jeId: ID; postedBy: ID; postedAt: string }
 
+/** One fiscal year of one entity closed to retained earnings. Reopening needs a request and a separate executive's approval. */
+export interface YearClose {
+  id: ID; entityId: ID; fiscalYear: number; status: 'closed' | 'reopen_requested' | 'reopened'; netIncome: Cents; jeId: ID; closedBy: ID; closedAt: string;
+  reopenReason?: string; reopenRequestedBy?: ID; reopenedBy?: ID; reopenedAt?: string; reversalJeId?: ID;
+}
+export interface TemplateLine { accountNumber: string; debit: Cents; credit: Cents; memo?: string; projectId?: ID; costCodeId?: ID; propertyId?: ID }
+/** A journal entry that repeats. It never posts by itself: each occurrence waits for a person to review and post (or skip) it. */
+export interface RecurringTemplate {
+  id: ID; entityId: ID; name: string; memo: string; frequency: 'monthly' | 'quarterly' | 'annual'; /** 1–31; a month with fewer days uses its last day */ dayOfMonth: number;
+  startPeriod: string; endPeriod?: string; /** also post the reversal on the first day of the following month */ autoReverse: boolean; active: boolean;
+  lines: TemplateLine[]; /** occurrences a person chose not to post */ skipped: string[]; createdBy: ID; createdAt: string;
+}
+
 export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
@@ -185,6 +199,7 @@ export interface State {
   loans: Loan[]; properties: Property[];
   retainageReleases: RetainageRelease[]; lienWaivers: LienWaiver[]; draws: Draw[];
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
+  yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

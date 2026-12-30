@@ -8,7 +8,9 @@ import { DAY_BASIS, interestDue, interestPreview, nextPeriod, reserveInterest } 
 import { periodOf } from '../../domain/ledger';
 import { fmt, toCents } from '../../domain/money';
 import { budgetReport, projectCipBalance } from '../../domain/projects';
+import { dueOccurrences, postedOccurrences, type Occurrence } from '../../domain/recurring';
 import type { AssetCategory, ID, TransferComponent } from '../../domain/types';
+import { yearClosePreview } from '../../domain/yearEnd';
 import { Badge, Card, CopyCsv, Field, Modal, PageHead, Status, Table, Tabs } from '../components';
 import { useCtx } from '../ctx';
 import { JeView } from './ledger';
@@ -263,6 +265,133 @@ export function FixedAssets() {
       {dispose && <DisposeForm assetId={dispose} onClose={() => setDispose(null)} />}
       {adding && <RegisterForm onClose={() => setAdding(false)} />}
       {je && <JeView id={je} onClose={() => setJe(null)} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Year-end close (shown under Month-End Close)
+export function YearEndClose() {
+  const { s, scope, me, run } = useCtx(); const can = useCan();
+  const [year, setYear] = useState(Number(today().slice(0, 4)) - (s.journal.some((j) => j.date < `${today().slice(0, 4)}-01-01` && j.kind !== 'opening') ? 1 : 0));
+  const [why, setWhy] = useState<Record<ID, string>>({}); const [je, setJe] = useState<ID | null>(null);
+  const rows = scope.map((id) => ({ id, p: yearClosePreview(s, id, year) }));
+  const closes = s.yearCloses.filter((c) => scope.includes(c.entityId)).slice().reverse();
+  const ent = (id: ID) => s.entities.find((e) => e.id === id)?.name ?? id;
+  return (<>
+    <Card title="Year-end close" right={<label className="row">Fiscal year <input type="number" value={year} min={1990} max={2200} onChange={(e) => setYear(Number(e.target.value) || year)} style={{ width: 90 }} aria-label="Fiscal year" /></label>}>
+      <Table rows={rows} rowKey={(r) => r.id} cols={[
+        { header: 'Entity', cell: (r) => ent(r.id) },
+        { header: 'Revenue', num: true, cell: (r) => fmt(r.p.revenue) }, { header: 'Expenses', num: true, cell: (r) => fmt(r.p.expenses) },
+        { header: 'To retained earnings', num: true, cell: (r) => <strong>{fmt(r.p.netIncome)}</strong> },
+        { header: 'Can it be closed?', cell: (r) => (r.p.active ? <Badge tone="ok">closed</Badge> : r.p.blockers.length ? <div className="small">{r.p.blockers.map((b) => <div key={b}><Badge tone="warn">no</Badge> {b}</div>)}</div> : <Badge tone="ok">ready</Badge>) },
+        { header: '', cell: (r) => (r.p.active ? null : <button className="btn sm primary" disabled={r.p.blockers.length > 0 || !can('controller')} title={!can('controller') ? 'Controller role required' : ''} onClick={() => run('year.close', { entityId: r.id, fiscalYear: year }, `Fiscal year ${year} closed`)}>Close {year}</button>) },
+      ]} />
+      <p className="muted small" style={{ padding: '0 14px 10px' }}>Closing posts one entry dated 31 December that moves each revenue and expense balance to Retained Earnings (3200). The fiscal year is the calendar year. Every month of the year must be locked first, the prior year must be closed, and the tie-out checks below must all pass. Income statements for a closed year still show what it earned. Distributions (3100) are not closed. Not reviewed by a CPA.</p>
+    </Card>
+    {closes.length > 0 && <Card title="Closed years">
+      <Table rows={closes} cols={[
+        { header: 'Year', cell: (c) => c.fiscalYear }, { header: 'Entity', cell: (c) => ent(c.entityId) }, { header: 'Net income closed', num: true, cell: (c) => fmt(c.netIncome) },
+        { header: 'Status', cell: (c) => <><Status s={c.status} />{c.reopenReason && <div className="muted small">{c.reopenReason}</div>}</> },
+        { header: 'Closed by', cell: (c) => s.users.find((u) => u.id === c.closedBy)?.name },
+        { header: 'Entries', cell: (c) => <div className="row"><button className="btn sm" onClick={() => setJe(c.jeId)}>Closing entry</button>{c.reversalJeId && <button className="btn sm" onClick={() => setJe(c.reversalJeId!)}>Reversal</button>}</div> },
+        { header: '', cell: (c) => (c.status === 'closed' ? <div className="row"><input value={why[c.id] ?? ''} onChange={(e) => setWhy({ ...why, [c.id]: e.target.value })} placeholder="Reason to reopen" style={{ width: 170 }} aria-label="Reason to reopen" />
+            <button className="btn sm" disabled={!can('controller', 'executive') || !(why[c.id] ?? '').trim()} onClick={() => run('year.requestReopen', { closeId: c.id, reason: why[c.id] }, 'Reopen requested — an executive must approve')}>Ask to reopen</button></div>
+          : c.status === 'reopen_requested' ? (c.reopenRequestedBy === me.id ? <span className="muted small">Someone else, with the executive role, must decide</span> : <div className="row">
+            <button className="btn sm primary" disabled={!can('executive')} title={can('executive') ? '' : 'Executive role required'} onClick={() => run('year.decideReopen', { closeId: c.id, approve: true }, 'Year reopened; closing entry reversed')}>Approve reopening</button>
+            <button className="btn sm" disabled={!can('executive')} onClick={() => run('year.decideReopen', { closeId: c.id, approve: false }, 'Year stays closed')}>Decline</button></div>) : null) },
+      ]} />
+    </Card>}
+    {je && <JeView id={je} onClose={() => setJe(null)} />}
+  </>);
+}
+
+// ------------------------------------------------------------------ Recurring entries
+type DraftLine = { accountNumber: string; debit: string; credit: string; memo: string };
+const cents = (v: string) => (v.trim() ? parse(v) : 0);
+function LineEditor({ entityId, lines, setLines, fixedAccounts }: { entityId: ID; lines: DraftLine[]; setLines: (l: DraftLine[]) => void; fixedAccounts?: boolean }) {
+  const { s } = useCtx();
+  const accounts = s.accounts.filter((a) => a.entityId === entityId && a.active).sort((a, b) => a.number.localeCompare(b.number));
+  const set = (i: number, p: Partial<DraftLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  return (<><div className="table-wrap"><table><thead><tr><th>Account</th><th>Line memo</th><th className="num">Debit</th><th className="num">Credit</th><th /></tr></thead><tbody>
+    {lines.map((l, i) => <tr key={i}>
+      <td>{fixedAccounts ? <>{l.accountNumber} {accounts.find((a) => a.number === l.accountNumber)?.name}</> : <select value={l.accountNumber} aria-label="Account" onChange={(e) => set(i, { accountNumber: e.target.value })}>{accounts.map((a) => <option key={a.id} value={a.number}>{a.number} {a.name}</option>)}</select>}</td>
+      <td>{fixedAccounts ? l.memo : <input value={l.memo} onChange={(e) => set(i, { memo: e.target.value })} style={{ width: '100%' }} aria-label="Line memo" />}</td>
+      <td className="num"><input className="num" style={{ width: 120 }} value={l.debit} onChange={(e) => set(i, { debit: e.target.value, credit: e.target.value ? '' : l.credit })} placeholder="0.00" inputMode="decimal" aria-label="Debit" /></td>
+      <td className="num"><input className="num" style={{ width: 120 }} value={l.credit} onChange={(e) => set(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} placeholder="0.00" inputMode="decimal" aria-label="Credit" /></td>
+      <td>{!fixedAccounts && lines.length > 2 && <button className="btn sm" onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>}</td></tr>)}
+  </tbody></table></div>
+  {!fixedAccounts && <div><button className="btn sm" onClick={() => setLines([...lines, { accountNumber: accounts[0]?.number ?? '1000', debit: '', credit: '', memo: '' }])}>Add line</button></div>}</>);
+}
+const balance = (lines: DraftLine[]) => { const dr = lines.reduce((a, l) => a + (cents(l.debit) ?? NaN), 0), cr = lines.reduce((a, l) => a + (cents(l.credit) ?? NaN), 0); return { dr, cr, ok: dr === cr && dr > 0 }; };
+const toLines = (lines: DraftLine[]) => lines.filter((l) => l.debit.trim() || l.credit.trim()).map((l) => ({ accountNumber: l.accountNumber, debit: cents(l.debit) ?? 0, credit: cents(l.credit) ?? 0, ...(l.memo ? { memo: l.memo } : {}) }));
+const BalanceNote = ({ lines }: { lines: DraftLine[] }) => { const b = balance(lines); return <span className={b.ok ? 'pos' : 'neg'} style={{ marginRight: 'auto' }}>Debits {fmt(b.dr || 0)} · Credits {fmt(b.cr || 0)} · {b.dr === b.cr ? 'in balance' : 'out of balance'}</span>; };
+
+function TemplateForm({ onClose }: { onClose: () => void }) {
+  const { s, scope, run } = useCtx();
+  const [f, setF] = useState({ entityId: scope[0] ?? '', name: '', memo: '', frequency: 'monthly', dayOfMonth: '28', startPeriod: today().slice(0, 7), endPeriod: '', autoReverse: false });
+  const [lines, setLines] = useState<DraftLine[]>([{ accountNumber: '6600', debit: '', credit: '', memo: '' }, { accountNumber: '2100', debit: '', credit: '', memo: '' }]);
+  return (
+    <Modal wide title="New recurring entry" onClose={onClose} foot={<><BalanceNote lines={lines} /><button className="btn" onClick={onClose}>Cancel</button>
+      <button className="btn primary" disabled={!balance(lines).ok} onClick={() => run('recurring.create', { ...f, dayOfMonth: Number(f.dayOfMonth) || 0, endPeriod: f.endPeriod || undefined, lines: toLines(lines) }, 'Recurring entry saved').then((r) => { if (r !== undefined) onClose(); })}>Save</button></>}>
+      <div className="form-grid">
+        <Field label="Entity"><select value={f.entityId} onChange={(e) => setF({ ...f, entityId: e.target.value })}>{scope.map((id) => <option key={id} value={id}>{s.entities.find((e) => e.id === id)?.name}</option>)}</select></Field>
+        <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, memo: f.memo || e.target.value })} placeholder="Insurance accrual" /></Field>
+        <Field label="Entry memo"><input value={f.memo} onChange={(e) => setF({ ...f, memo: e.target.value })} /></Field>
+        <Field label="How often"><select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value })}><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></Field>
+        <Field label="Day of month (31 = last day)"><input value={f.dayOfMonth} onChange={(e) => setF({ ...f, dayOfMonth: e.target.value })} inputMode="numeric" /></Field>
+        <Field label="First month"><input type="month" value={f.startPeriod} onChange={(e) => setF({ ...f, startPeriod: e.target.value })} /></Field>
+        <Field label="Last month (optional)"><input type="month" value={f.endPeriod} onChange={(e) => setF({ ...f, endPeriod: e.target.value })} /></Field>
+        <label className="row"><input type="checkbox" checked={f.autoReverse} onChange={(e) => setF({ ...f, autoReverse: e.target.checked })} /> Reverse on the first day of the next month</label>
+      </div>
+      <LineEditor entityId={f.entityId} lines={lines} setLines={setLines} />
+      <p className="muted small" style={{ margin: 0 }}>Saving posts nothing. Each occurrence appears under “Due for review” on its date and waits for a person to post or skip it.</p>
+    </Modal>
+  );
+}
+function ReviewOccurrence({ o, onClose }: { o: Occurrence; onClose: () => void }) {
+  const { run } = useCtx(); const t = o.template;
+  const [lines, setLines] = useState<DraftLine[]>(t.lines.map((l) => ({ accountNumber: l.accountNumber, debit: l.debit ? (l.debit / 100).toFixed(2) : '', credit: l.credit ? (l.credit / 100).toFixed(2) : '', memo: l.memo ?? '' })));
+  return (
+    <Modal wide title={`${t.name} — ${o.period}`} onClose={onClose} foot={<><BalanceNote lines={lines} /><button className="btn" onClick={onClose}>Cancel</button>
+      <button className="btn primary" disabled={!balance(lines).ok} onClick={() => run('recurring.post', { templateId: t.id, period: o.period, lines: toLines(lines) }, t.autoReverse ? 'Posted, with its reversal next month' : 'Posted').then((r) => { if (r !== undefined) onClose(); })}>Post entry dated {o.date}</button></>}>
+      <LineEditor entityId={t.entityId} lines={lines} setLines={setLines} fixedAccounts />
+      <p className="muted small" style={{ margin: 0 }}>Change an amount here to adjust this occurrence only; the recurring entry keeps its own amounts.{t.autoReverse ? ` Posting also posts the reversal dated ${nextPeriod(o.period)}-01.` : ''}</p>
+    </Modal>
+  );
+}
+export function RecurringEntries() {
+  const { s, scope, run } = useCtx(); const can = useCan();
+  const [creating, setCreating] = useState(false); const [review, setReview] = useState<Occurrence | null>(null); const [why, setWhy] = useState<Record<string, string>>({});
+  const due = dueOccurrences(s, scope), templates = s.recurringTemplates.filter((t) => scope.includes(t.entityId)), allowed = can('accounting', 'controller');
+  const ent = (id: ID) => s.entities.find((e) => e.id === id)?.name ?? id;
+  return (
+    <div className="grid">
+      <PageHead title="Recurring Entries" sub="A recurring entry is a saved journal entry that repeats monthly, quarterly or annually. It never posts by itself: each occurrence is listed here on its date for a person to review, adjust, post or skip.">
+        <button className="btn primary" disabled={!allowed} title={allowed ? '' : 'Accounting or controller role required'} onClick={() => setCreating(true)}>New recurring entry</button>
+      </PageHead>
+      <Card title={`Due for review${due.length ? ` (${due.length})` : ''}`}>
+        <Table rows={due} rowKey={(o) => o.template.id + o.period} empty="Nothing is due. Occurrences appear here on their date." cols={[
+          { header: 'Entry', cell: (o) => <>{o.template.name}{o.template.autoReverse && <> <Badge tone="info">auto-reverses</Badge></>}<div className="muted small">{ent(o.template.entityId)} · {o.template.lines.map((l) => `${l.debit ? 'Dr' : 'Cr'} ${l.accountNumber}`).join(' / ')}</div></> },
+          { header: 'For', cell: (o) => o.period }, { header: 'Dated', cell: (o) => o.date }, { header: 'Amount', num: true, cell: (o) => fmt(o.amount) },
+          { header: '', cell: (o) => (!o.ready ? <span className="muted small">Can be posted from {o.date}</span> : <div className="row">
+            <button className="btn sm primary" disabled={!allowed} onClick={() => setReview(o)}>Review and post</button>
+            <input value={why[o.template.id + o.period] ?? ''} onChange={(e) => setWhy({ ...why, [o.template.id + o.period]: e.target.value })} placeholder="Reason to skip" style={{ width: 140 }} aria-label="Reason to skip" />
+            <button className="btn sm" disabled={!allowed || !(why[o.template.id + o.period] ?? '').trim()} onClick={() => run('recurring.skip', { templateId: o.template.id, period: o.period, reason: why[o.template.id + o.period] }, 'Skipped')}>Skip</button></div>) },
+        ]} />
+      </Card>
+      <Card title="Recurring entries">
+        <Table rows={templates} empty="No recurring entries in this scope." cols={[
+          { header: 'Name', cell: (t) => <>{t.name}<div className="muted small">{ent(t.entityId)} · {t.lines.map((l) => `${l.debit ? 'Dr' : 'Cr'} ${l.accountNumber} ${fmt(l.debit || l.credit)}`).join(' / ')}</div></> },
+          { header: 'Repeats', cell: (t) => <>{t.frequency}, day {t.dayOfMonth}<div className="muted small">from {t.startPeriod}{t.endPeriod ? ` to ${t.endPeriod}` : ''}</div></> },
+          { header: 'Reverses next month', cell: (t) => (t.autoReverse ? 'Yes' : 'No') },
+          { header: 'Posted', num: true, cell: (t) => postedOccurrences(s, t).length }, { header: 'Skipped', num: true, cell: (t) => t.skipped.length || '' },
+          { header: 'Status', cell: (t) => (t.active ? <Badge tone="ok">active</Badge> : <Badge>paused</Badge>) },
+          { header: '', cell: (t) => <button className="btn sm" disabled={!allowed} onClick={() => run('recurring.setActive', { templateId: t.id, active: !t.active }, t.active ? 'Paused' : 'Resumed')}>{t.active ? 'Pause' : 'Resume'}</button> },
+        ]} />
+        <p className="muted small" style={{ padding: '0 14px 10px' }}>A recurring entry's accounts and amounts cannot be edited after it is saved; pause it and create a new one. A single manual entry can also be marked to reverse next month from Journal Entries → New journal entry.</p>
+      </Card>
+      {creating && <TemplateForm onClose={() => setCreating(false)} />}
+      {review && <ReviewOccurrence o={review} onClose={() => setReview(null)} />}
     </div>
   );
 }

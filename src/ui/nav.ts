@@ -11,13 +11,14 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'Accounting', items: [
     { id: 'gl', label: 'General Ledger', status: 'live', note: 'Account detail with running balances, per entity or consolidated.' },
     { id: 'coa', label: 'Chart of Accounts', status: 'live', note: 'Per-entity chart; add and deactivate accounts.' },
-    { id: 'journal', label: 'Journal Entries', status: 'live', note: 'Manual, adjusting and reversing entries. Recurring entries are planned.' },
+    { id: 'journal', label: 'Journal Entries', status: 'live', note: 'Manual, adjusting and reversing entries; an entry can be marked to reverse on the first day of the next month.' },
+    { id: 'recurring', label: 'Recurring Entries', status: 'live', note: 'Monthly, quarterly or annual templates. Each occurrence is listed on its date and posts only when a person reviews and posts it (amounts can be adjusted per occurrence) or is skipped with a reason; optional automatic reversal next month. Templates cannot be edited after saving, only paused.' },
     { id: 'ap-inbox', label: 'Accounts Payable', status: 'live', note: 'Inbox, coding, duplicate checks, tiered approvals, simulated payments, aging, vendors. OCR, email intake, credit memos, 1099s, lien waivers are planned.' },
     { id: 'ar', label: 'Accounts Receivable', status: 'live', note: 'Customers, invoices, receipts with application, unapplied cash, aging, collection drafts. Recurring invoices and late fees are planned.' },
     { id: 'banking', label: 'Banking', status: 'simulated', note: 'Accounts, transactions, CSV import and a clearly labeled simulated bank feed. No live bank connection.' },
     { id: 'reconciliation', label: 'Reconciliation', status: 'live', note: 'Suggested matches with confidence and reasons; accept, reject, or categorize bank-only items.' },
     { id: 'fixed-assets', label: 'Fixed Assets', status: 'live', note: 'Asset register by entity tied to the ledger, straight-line monthly depreciation run (previewed, posted by a person, once per month per entity), disposals with gain or loss. Book depreciation only; tax depreciation and cost segregation are out of scope. Not reviewed by a CPA.' },
-    { id: 'close', label: 'Month-End Close', status: 'partial', note: 'Period locking and control-account tie-out checks, now including the fixed asset register. Year-end close, recurring entries, a close checklist and accrual suggestions are planned.' },
+    { id: 'close', label: 'Month-End Close', status: 'live', note: 'Period locking, control-account tie-out checks including the fixed asset register, and year-end close to Retained Earnings with executive-approved reopening. Calendar fiscal year only. A close checklist and accrual suggestions are planned. Not reviewed by a CPA.' },
   ] },
   { group: 'Development', items: [
     { id: 'projects', label: 'Projects', status: 'live', note: 'Create projects and see cost-to-complete rollups.' },
@@ -49,7 +50,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { id: 'waterfalls', label: 'Investment Waterfalls', status: 'planned', note: 'Phase 4.' },
   ] },
   { group: 'Reporting', items: [
-    { id: 'statements', label: 'Financial Statements', status: 'live', note: 'Balance sheet, income statement, trial balance with date ranges and drill-down. Statement of cash flows is planned.' },
+    { id: 'statements', label: 'Financial Statements', status: 'live', note: 'Balance sheet, income statement, trial balance and statement of cash flows (indirect method, with a reconciliation check) for any date range, by entity or consolidated, with drill-down. Not reviewed by a CPA; no claim of GAAP compliance. PDF export and comparative balance sheets are planned.' },
     { id: 'consolidated', label: 'Consolidated Reporting', status: 'partial', note: 'Consolidation with intercompany and investment eliminations. Noncontrolling interests and equity-method JVs are planned.' },
     { id: 'bva', label: 'Budget vs. Actual', status: 'partial', note: 'Development budget vs. actual is live. Operating budgets are planned.' },
     { id: 'cash-forecast', label: 'Cash Flow Forecasting', status: 'planned', note: 'Phase 4. A simple 90-day roll-forward is available from the AI Assistant.' },
