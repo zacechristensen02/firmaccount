@@ -1,0 +1,266 @@
+// FICTIONAL demonstration company. Every balance below is produced by running real transactions through the
+// accounting engine (bills → approvals → postings → payments → bank matches), so the demo data reconciles by construction.
+// No real company's financial information is used.
+import { approveBill, createBill, createVendor, payBill, pendingRoles, submitBill, verifyVendorBank, type BillInput } from './ap';
+import { createCustomer, createInvoice, receivePayment } from './ar';
+import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
+import { accountId, addDays, instantiateCoa, user } from './core';
+import { closePeriod, postEntry, type LineInput } from './ledger';
+import { pctOf, usd, type Cents } from './money';
+import { addChangeOrder, createContract, createProject, decideChangeOrder, setBudget } from './projects';
+import { emptyState } from './store';
+import type { Bill, CostCategory, EntityKind, ID, Role, State } from './types';
+
+const COST_CODES: [string, string, CostCategory][] = [
+  ['01-100', 'Land Acquisition', 'land'], ['01-200', 'Due Diligence', 'soft'], ['01-300', 'Entitlements', 'soft'],
+  ['02-100', 'Architecture', 'soft'], ['02-200', 'Engineering', 'soft'], ['02-300', 'Permits & Impact Fees', 'soft'],
+  ['03-100', 'Site Work', 'hard'], ['03-200', 'Utilities', 'hard'], ['03-300', 'Excavation', 'hard'],
+  ['04-100', 'Concrete', 'hard'], ['04-200', 'Structural Steel', 'hard'], ['04-300', 'Tilt-Up Construction', 'hard'],
+  ['05-100', 'Roofing', 'hard'], ['06-100', 'Mechanical Systems', 'hard'], ['06-200', 'Electrical Systems', 'hard'],
+  ['06-300', 'Plumbing', 'hard'], ['06-400', 'Fire Protection', 'hard'], ['07-100', 'Tenant Improvements', 'hard'],
+  ['07-200', 'Landscaping', 'hard'], ['08-100', 'Financing Costs', 'financing'], ['08-200', 'Legal Fees', 'soft'],
+  ['08-300', 'Development Fees', 'soft'], ['09-100', 'Contingency', 'contingency'],
+];
+export const cc = (code: string): ID => `CC-${code}`;
+
+export function seedState(): State {
+  const s = emptyState();
+  s.users = [
+    { id: 'U-AVERY', name: 'Avery Lindqvist', title: 'AP Specialist', roles: ['accounting'], entityIds: 'all' },
+    { id: 'U-MORGAN', name: 'Morgan Reyes', title: 'Project Manager', roles: ['pm'], entityIds: 'all' },
+    { id: 'U-RILEY', name: 'Riley Okafor', title: 'Controller', roles: ['controller', 'accounting'], entityIds: 'all' },
+    { id: 'U-JORDAN', name: 'Jordan Hale', title: 'Managing Principal', roles: ['executive'], entityIds: 'all' },
+    { id: 'U-TAYLOR', name: 'Taylor Brooks', title: 'Property Accountant', roles: ['accounting'], entityIds: ['E-GENEVA', 'E-FREEDOM', 'E-MGMT'] },
+    { id: 'U-SAM', name: 'Sam Ito', title: 'System Administrator', roles: ['admin'], entityIds: 'all' },
+  ];
+  s.currentUserId = 'U-RILEY';
+  s.approvalTiers = [
+    { upTo: usd(1000), roles: ['accounting'], label: 'Designated accounting approver' },
+    { upTo: usd(10000), roles: ['pm'], label: 'Project manager' },
+    { upTo: usd(50000), roles: ['pm', 'controller'], label: 'Project manager and controller' },
+    { upTo: null, roles: ['executive'], label: 'Executive' },
+  ];
+  const ent = (id: ID, name: string, kind: EntityKind, description: string, spe = false) => {
+    s.entities.push({ id, name, kind, description, fictional: true,
+      owners: spe ? [{ ownerEntityId: 'E-HOLD', bps: 8000 }, { ownerEntityId: 'E-DEP', bps: 2000 }] : [{ ownerName: 'Fictional members', bps: 10000 }] });
+    instantiateCoa(s, id);
+  };
+  ent('E-HOLD', 'Duke Holdings', 'parent', 'Parent holding company; owns 80% of each property SPE');
+  ent('E-DEV', 'Duke Development', 'development', 'Development services company');
+  ent('E-MGMT', 'Duke Management', 'management', 'Property management company');
+  ent('E-DEP', 'Duke Equity Partners', 'investment', 'Investor vehicle; owns 20% of each property SPE');
+  ent('E-GENEVA', 'Geneva Industrial SPE', 'spe', 'Stabilized multi-tenant industrial property', true);
+  ent('E-PAYSON', 'Payson Flex SPE', 'spe', 'Flex industrial development — under construction', true);
+  ent('E-FREEDOM', 'Freedom Office SPE', 'spe', 'Stabilized office property', true);
+  ent('E-VG', 'Valley Grove SPE', 'spe', 'Class A office development — pre-construction', true);
+  s.costCodes = COST_CODES.map(([code, name, category]) => ({ id: cc(code), code, name, category }));
+
+  const U = (id: string) => user(s, id);
+  const riley = U('U-RILEY'), avery = U('U-AVERY'), morgan = U('U-MORGAN');
+  const bank = (id: ID, entityId: ID, name: string, institution: string, last4: string, restricted = false) =>
+    s.bankAccounts.push({ id, entityId, name, institution, last4, restricted, accountId: accountId(entityId, restricted ? '1010' : '1000') });
+  bank('BANK-HOLD', 'E-HOLD', 'Holdings Operating', 'First Summit Bank (fictional)', '4410');
+  bank('BANK-DEV', 'E-DEV', 'Development Operating', 'First Summit Bank (fictional)', '4428');
+  bank('BANK-MGMT', 'E-MGMT', 'Management Operating', 'First Summit Bank (fictional)', '4436');
+  bank('BANK-DEP', 'E-DEP', 'Equity Partners Operating', 'First Summit Bank (fictional)', '4444');
+  bank('BANK-GENEVA', 'E-GENEVA', 'Geneva Operating', 'First Summit Bank (fictional)', '5102');
+  bank('BANK-GENEVA-R', 'E-GENEVA', 'Geneva Lender Reserve', 'Meridian Life (fictional)', '9001', true);
+  bank('BANK-PAYSON', 'E-PAYSON', 'Payson Construction Operating', 'Wasatch Community Bank (fictional)', '7730');
+  bank('BANK-FREEDOM', 'E-FREEDOM', 'Freedom Operating', 'First Summit Bank (fictional)', '5110');
+  bank('BANK-FREEDOM-R', 'E-FREEDOM', 'Freedom Tax & Insurance Reserve', 'Timpanogos Credit Union (fictional)', '9002', true);
+  bank('BANK-VG', 'E-VG', 'Valley Grove Operating', 'First Summit Bank (fictional)', '5128');
+
+  // ---------- Opening balances as of 2026-06-30 ----------
+  const OPEN = '2026-06-30';
+  const split = (total: Cents): [Cents, Cents] => { const h = pctOf(total, 8000); return [h, total - h]; };
+  const invest: Record<'E-HOLD' | 'E-DEP', LineInput[]> = { 'E-HOLD': [], 'E-DEP': [] };
+  const openSpe = (entityId: ID, assets: LineInput[], liabs: LineInput[]) => {
+    const capital = assets.reduce((a, l) => a + (l.debit ?? 0) - (l.credit ?? 0), 0) - liabs.reduce((a, l) => a + (l.credit ?? 0), 0);
+    const [h, d] = split(capital);
+    postEntry(s, riley, { entityId, date: OPEN, memo: 'Opening balances', kind: 'opening', source: { type: 'opening' }, idempotencyKey: `open:${entityId}`,
+      lines: [...assets, ...liabs, { accountNumber: '3000', credit: h, memo: 'Duke Holdings 80%', counterpartyEntityId: 'E-HOLD' }, { accountNumber: '3000', credit: d, memo: 'Duke Equity Partners 20%', counterpartyEntityId: 'E-DEP' }] });
+    invest['E-HOLD'].push({ accountNumber: '1800', debit: h, memo: `Investment in ${entityId}`, counterpartyEntityId: entityId });
+    invest['E-DEP'].push({ accountNumber: '1800', debit: d, memo: `Investment in ${entityId}`, counterpartyEntityId: entityId });
+  };
+  openSpe('E-GENEVA',
+    [{ accountNumber: '1000', debit: usd(850000) }, { accountNumber: '1010', debit: usd(300000) }, { accountNumber: '1500', debit: usd(6000000) }, { accountNumber: '1600', debit: usd(26000000) }, { accountNumber: '1690', credit: usd(1600000) }],
+    [{ accountNumber: '2600', credit: usd(19000000) }, { accountNumber: '2200', credit: usd(200000) }]);
+  openSpe('E-FREEDOM',
+    [{ accountNumber: '1000', debit: usd(320000) }, { accountNumber: '1010', debit: usd(80000) }, { accountNumber: '1500', debit: usd(1500000) }, { accountNumber: '1600', debit: usd(8400000) }, { accountNumber: '1690', credit: usd(700000) }],
+    [{ accountNumber: '2600', credit: usd(5900000) }, { accountNumber: '2200', credit: usd(75000) }]);
+  openSpe('E-PAYSON', [{ accountNumber: '1000', debit: usd(4600000) }], []);
+  openSpe('E-VG', [{ accountNumber: '1000', debit: usd(3600000) }], []);
+  const openParent = (entityId: 'E-HOLD' | 'E-DEP', cash: Cents) => {
+    const inv = invest[entityId].reduce((a, l) => a + (l.debit ?? 0), 0);
+    postEntry(s, riley, { entityId, date: OPEN, memo: 'Opening balances', kind: 'opening', source: { type: 'opening' }, idempotencyKey: `open:${entityId}`,
+      lines: [{ accountNumber: '1000', debit: cash }, ...invest[entityId], { accountNumber: '3000', credit: cash + inv, memo: 'Members (outside the group)' }] });
+  };
+  openParent('E-HOLD', usd(1200000)); openParent('E-DEP', usd(300000));
+  for (const [e, cash] of [['E-DEV', 450000], ['E-MGMT', 180000]] as const)
+    postEntry(s, riley, { entityId: e, date: OPEN, memo: 'Opening balances', kind: 'opening', source: { type: 'opening' }, idempotencyKey: `open:${e}`,
+      lines: [{ accountNumber: '1000', debit: usd(cash) }, { accountNumber: '3000', credit: usd(cash), memo: 'Members (outside the group)' }] });
+
+  // ---------- Loans & properties ----------
+  s.loans = [
+    { id: 'LOAN-GENEVA', entityId: 'E-GENEVA', lender: 'Meridian Life Insurance Co. (fictional)', kind: 'permanent', commitment: usd(19000000), rateBps: 585, floating: false, maturity: '2031-07-01', monthlyDebtService: usd(112025), accountNumber: '2600', collateral: 'Geneva Industrial' },
+    { id: 'LOAN-FREEDOM', entityId: 'E-FREEDOM', lender: 'Timpanogos Credit Union (fictional)', kind: 'permanent', commitment: usd(5900000), rateBps: 640, floating: true, maturity: '2027-09-01', monthlyDebtService: usd(38567), accountNumber: '2600', collateral: 'Freedom Office' },
+    { id: 'LOAN-PAYSON', entityId: 'E-PAYSON', lender: 'Wasatch Community Bank (fictional)', kind: 'construction', commitment: usd(9400000), rateBps: 825, floating: true, maturity: '2028-03-01', monthlyDebtService: 0, accountNumber: '2500', collateral: 'Payson Flex (under construction)' },
+  ];
+  s.properties = [
+    { id: 'PROP-GENEVA', entityId: 'E-GENEVA', name: 'Geneva Industrial', type: 'Industrial', sf: 212000, estMarketValue: usd(36500000), valuationNote: 'Management estimate: annualized NOI at a 6.0% cap rate. Not an appraisal.' },
+    { id: 'PROP-FREEDOM', entityId: 'E-FREEDOM', name: 'Freedom Office', type: 'Office', sf: 41500, estMarketValue: usd(9600000), valuationNote: 'Management estimate: annualized NOI at a 6.75% cap rate. Not an appraisal.' },
+  ];
+
+  // ---------- Vendors ----------
+  const ven = (name: string, category: string, defaultAccountNumber?: string, opts: { w9?: boolean; coi?: string; verify?: boolean; is1099?: boolean } = {}) => {
+    const v = createVendor(s, riley, { name, category, defaultAccountNumber, w9OnFile: opts.w9 ?? true, coiExpires: opts.coi, bankVerified: false, is1099: opts.is1099 ?? false });
+    if (opts.verify ?? true) verifyVendorBank(s, riley, v.id);
+    return v.id;
+  };
+  const V = {
+    title: ven('Canyon Title & Escrow', 'Title / escrow', '1510'), enviro: ven('Bedrock Environmental', 'Consultant', '1510', { is1099: true }),
+    city: ven('Municipal Permit Office (fictional)', 'Government', '1510'), arch: ven('Summit Line Architects', 'Architect', '1510', { coi: '2027-06-30' }),
+    civil: ven('Basin Civil Engineering', 'Engineer', '1510', { coi: '2027-03-31' }), legal: ven('Hartwell & Crane LLP', 'Legal', '6500', { is1099: true }),
+    lender: ven('Wasatch Community Bank', 'Lender', '1510'), gc: ven('Ridgeline Builders', 'General contractor', '1510', { coi: '2027-01-31' }),
+    landscape: ven('Granite Peak Landscaping', 'Property services', '6100', { is1099: true }), utility: ven('Front Range Utilities Co.', 'Utilities', '6000'),
+    insurance: ven('Sentinel Property Insurance', 'Insurance', '6300'), janitorial: ven('Clearview Janitorial', 'Property services', '6000', { is1099: true }),
+    payroll: ven('Keystone Payroll Services', 'Payroll', '6600'), fire: ven('Ironwood Fire Protection', 'Subcontractor', '1510', { w9: false, verify: false, coi: '2026-09-30' }),
+  };
+
+  // ---------- Bill helper: enter → submit → approve (by the roles the workflow requires) → optionally pay ----------
+  const approver: Record<Role, string> = { accounting: 'U-RILEY', pm: 'U-MORGAN', controller: 'U-RILEY', executive: 'U-JORDAN', admin: 'U-SAM' };
+  const BANK: Record<ID, ID> = { 'E-HOLD': 'BANK-HOLD', 'E-DEV': 'BANK-DEV', 'E-MGMT': 'BANK-MGMT', 'E-DEP': 'BANK-DEP', 'E-GENEVA': 'BANK-GENEVA', 'E-PAYSON': 'BANK-PAYSON', 'E-FREEDOM': 'BANK-FREEDOM', 'E-VG': 'BANK-VG' };
+  type Stage = 'review' | 'awaiting' | 'approved' | 'paid';
+  const bill = (input: Omit<BillInput, 'dueDate'> & { dueDate?: string }, stage: Stage, payDate?: string, method: 'ach' | 'check' | 'wire' = 'ach'): Bill => {
+    const b = createBill(s, avery, { ...input, dueDate: input.dueDate ?? addDays(input.invoiceDate, 30) });
+    if (stage === 'review') return b;
+    submitBill(s, avery, b.id);
+    if (stage === 'awaiting') return b;
+    while (pendingRoles(b).length) approveBill(s, U(approver[pendingRoles(b)[0]]), b.id);
+    if (stage === 'paid') payBill(s, riley, { billId: b.id, amount: b.total - b.retainageHeld, date: payDate ?? addDays(input.invoiceDate, 20), method, bankAccountId: BANK[b.entityId], reference: `${method.toUpperCase()}-${b.id.slice(-4)}` });
+    return b;
+  };
+  const dev = (projectId: ID, code: string, amount: number, description: string, contractId?: ID) =>
+    ({ accountNumber: '1510', amount: usd(amount), description, projectId, costCodeId: cc(code), contractId });
+
+  // ---------- Payson Flex (active construction) ----------
+  const payson = createProject(s, morgan, { entityId: 'E-PAYSON', name: 'Payson Flex Industrial', location: 'Payson, UT (fictional site)', propertyType: 'Flex industrial', acres: 9.4, sf: 118000, managerUserId: 'U-MORGAN', startDate: '2026-07-01', targetCompletion: '2027-08-31', lender: 'Wasatch Community Bank (fictional)', loanId: 'LOAN-PAYSON', status: 'active' }).id;
+  const paysonBudget: Record<string, number> = { '01-100': 2100000, '01-200': 60000, '01-300': 85000, '02-100': 310000, '02-200': 190000, '02-300': 240000, '03-100': 1150000, '03-200': 420000, '03-300': 380000, '04-100': 1450000, '04-200': 980000, '04-300': 1900000, '05-100': 720000, '06-100': 610000, '06-200': 690000, '06-300': 330000, '06-400': 260000, '07-100': 450000, '07-200': 180000, '08-100': 520000, '08-200': 95000, '08-300': 400000, '09-100': 500000 };
+  for (const [code, amt] of Object.entries(paysonBudget)) setBudget(s, morgan, payson, cc(code), usd(amt));
+  const gcLines: Record<string, number> = { '03-100': 1100000, '03-200': 400000, '03-300': 370000, '04-100': 1420000, '04-200': 960000, '04-300': 1880000, '05-100': 700000, '06-100': 600000, '06-200': 680000, '06-300': 320000, '06-400': 250000, '07-200': 170000 };
+  const gc = createContract(s, morgan, { projectId: payson, vendorId: V.gc, number: 'PF-GC-001', title: 'General construction — GMP', type: 'gc', retainageBps: 500, status: 'executed', date: '2026-07-20', lines: Object.entries(gcLines).map(([code, a]) => ({ costCodeId: cc(code), amount: usd(a) })) }).id;
+  const pArch = createContract(s, morgan, { projectId: payson, vendorId: V.arch, number: 'PF-AE-001', title: 'Architectural services', type: 'consultant', retainageBps: 0, status: 'executed', date: '2026-07-02', lines: [{ costCodeId: cc('02-100'), amount: usd(295000) }] }).id;
+  const pCivil = createContract(s, morgan, { projectId: payson, vendorId: V.civil, number: 'PF-CE-001', title: 'Civil engineering', type: 'consultant', retainageBps: 0, status: 'executed', date: '2026-07-02', lines: [{ costCodeId: cc('02-200'), amount: usd(180000) }] }).id;
+  const co1 = addChangeOrder(s, morgan, { contractId: gc, number: 'CO-01', costCodeId: cc('03-100'), amount: usd(95000), description: 'Unsuitable soils: over-excavation and import fill', date: '2026-09-18' });
+  decideChangeOrder(s, riley, co1.id, 'approved');
+  const co3 = addChangeOrder(s, morgan, { contractId: gc, number: 'CO-03', costCodeId: cc('03-200'), amount: usd(18000), description: 'Relocated fire hydrant per city review', date: '2026-10-22' });
+  decideChangeOrder(s, riley, co3.id, 'approved');
+  addChangeOrder(s, morgan, { contractId: gc, number: 'CO-02', costCodeId: cc('04-100'), amount: usd(38000), description: 'Thickened slab at dock positions (pending pricing review)', date: '2026-12-08' });
+
+  const P = 'E-PAYSON';
+  bill({ entityId: P, vendorId: V.title, invoiceNumber: 'CTE-88410', invoiceDate: '2026-07-08', description: 'Land closing — 9.4 acres', lines: [dev(payson, '01-100', 2100000, 'Land purchase at closing')] }, 'paid', '2026-07-08', 'wire');
+  bill({ entityId: P, vendorId: V.enviro, invoiceNumber: 'BE-2207', invoiceDate: '2026-07-14', description: 'Phase I ESA and geotechnical report', lines: [dev(payson, '01-200', 42500, 'Phase I ESA + geotech')] }, 'paid');
+  bill({ entityId: P, vendorId: V.city, invoiceNumber: 'PMT-PF-0031', invoiceDate: '2026-07-22', description: 'Site plan application and entitlement fees', lines: [dev(payson, '01-300', 61000, 'Entitlement fees')] }, 'paid');
+  bill({ entityId: P, vendorId: V.city, invoiceNumber: 'PMT-PF-0058', invoiceDate: '2026-08-12', description: 'Building permit and impact fees', lines: [dev(payson, '02-300', 198000, 'Permit + impact fees')] }, 'paid');
+  bill({ entityId: P, vendorId: V.lender, invoiceNumber: 'WCB-ORIG-7730', invoiceDate: '2026-08-28', description: 'Construction loan origination fee (1.0%)', lines: [dev(payson, '08-100', 94000, 'Loan origination fee')] }, 'paid', '2026-08-28');
+  bill({ entityId: P, vendorId: V.legal, invoiceNumber: 'HC-11902', invoiceDate: '2026-08-30', description: 'Loan closing and GC contract counsel', lines: [dev(payson, '08-200', 31400, 'Legal — loan closing')] }, 'paid');
+  bill({ entityId: P, vendorId: V.arch, invoiceNumber: 'SLA-1041', invoiceDate: '2026-07-31', description: 'Design development', lines: [dev(payson, '02-100', 88500, 'DD phase', pArch)] }, 'paid');
+  bill({ entityId: P, vendorId: V.arch, invoiceNumber: 'SLA-1077', invoiceDate: '2026-09-15', description: 'Construction documents', lines: [dev(payson, '02-100', 73750, 'CD phase', pArch)] }, 'paid');
+  bill({ entityId: P, vendorId: V.arch, invoiceNumber: 'SLA-1102', invoiceDate: '2026-10-28', description: 'Construction administration — progress', lines: [dev(payson, '02-100', 59000, 'CA phase', pArch)] }, 'approved');
+  bill({ entityId: P, vendorId: V.civil, invoiceNumber: 'BCE-560', invoiceDate: '2026-08-05', description: 'Civil design', lines: [dev(payson, '02-200', 72000, 'Civil design', pCivil)] }, 'paid');
+  bill({ entityId: P, vendorId: V.civil, invoiceNumber: 'BCE-588', invoiceDate: '2026-10-06', description: 'Construction staking and SWPPP', lines: [dev(payson, '02-200', 54000, 'Staking + SWPPP', pCivil)] }, 'paid');
+  const app = (n: number, date: string, parts: [string, number][], stage: Stage) =>
+    bill({ entityId: P, vendorId: V.gc, invoiceNumber: `RB-PAYAPP-${String(n).padStart(2, '0')}`, invoiceDate: date, description: `Pay application #${n}`, retainageBps: 500, lines: parts.map(([c, a]) => dev(payson, c, a, `${s.costCodes.find((x) => x.id === cc(c))!.name} — pay app #${n}`, gc)) }, stage, addDays(date, 18));
+  app(1, '2026-08-31', [['03-100', 420000], ['03-300', 300000], ['03-200', 110000]], 'paid');
+  app(2, '2026-09-30', [['03-100', 480000], ['03-300', 70000], ['03-200', 190000], ['04-100', 380000]], 'paid');
+  app(3, '2026-10-31', [['03-100', 230000], ['04-100', 620000], ['03-200', 80000], ['04-200', 210000]], 'paid');
+  app(4, '2026-11-30', [['04-100', 330000], ['04-200', 430000], ['04-300', 520000]], 'approved');
+  app(5, '2026-12-20', [['04-300', 610000], ['04-200', 180000], ['03-100', 60000]], 'awaiting');
+  for (const [date, amt, n] of [['2026-09-15', 600000, 1], ['2026-10-15', 1000000, 2], ['2026-11-16', 1000000, 3]] as const)
+    postEntry(s, riley, { entityId: P, date, memo: `Construction loan draw #${n} — Wasatch Community Bank`, source: { type: 'loan_draw' }, idempotencyKey: `draw:payson:${n}`, lines: [{ accountNumber: '1000', debit: usd(amt), memo: `LOAN DRAW ${n}` }, { accountNumber: '2500', credit: usd(amt) }] });
+
+  // ---------- Valley Grove (pre-construction) ----------
+  const vg = createProject(s, morgan, { entityId: 'E-VG', name: 'Valley Grove Office', location: 'Pleasant Grove, UT (fictional site)', propertyType: 'Class A office', acres: 3.1, sf: 62000, managerUserId: 'U-MORGAN', startDate: '2026-09-01', targetCompletion: '2028-04-30', lender: 'Term sheet pending', status: 'planning' }).id;
+  const vgBudget: Record<string, number> = { '01-100': 2400000, '01-200': 75000, '01-300': 140000, '02-100': 520000, '02-200': 260000, '02-300': 310000, '03-100': 900000, '03-200': 350000, '03-300': 420000, '04-100': 1700000, '04-200': 2100000, '05-100': 480000, '06-100': 1250000, '06-200': 1100000, '06-300': 520000, '06-400': 340000, '07-100': 1400000, '07-200': 160000, '08-100': 640000, '08-200': 120000, '08-300': 450000, '09-100': 650000 };
+  for (const [code, amt] of Object.entries(vgBudget)) setBudget(s, morgan, vg, cc(code), usd(amt));
+  const vArch = createContract(s, morgan, { projectId: vg, vendorId: V.arch, number: 'VG-AE-001', title: 'Architectural services', type: 'consultant', retainageBps: 0, status: 'executed', date: '2026-09-10', lines: [{ costCodeId: cc('02-100'), amount: usd(495000) }] }).id;
+  bill({ entityId: 'E-VG', vendorId: V.title, invoiceNumber: 'CTE-88977', invoiceDate: '2026-09-04', description: 'Land closing — 3.1 acres', lines: [dev(vg, '01-100', 2400000, 'Land purchase at closing')] }, 'paid', '2026-09-04', 'wire');
+  bill({ entityId: 'E-VG', vendorId: V.enviro, invoiceNumber: 'BE-2291', invoiceDate: '2026-09-12', description: 'Phase I ESA, ALTA survey coordination', lines: [dev(vg, '01-200', 48000, 'Due diligence reports')] }, 'paid');
+  bill({ entityId: 'E-VG', vendorId: V.city, invoiceNumber: 'PMT-VG-0007', invoiceDate: '2026-10-09', description: 'Conditional use and site plan fees', lines: [dev(vg, '01-300', 52000, 'Entitlement fees')] }, 'paid');
+  bill({ entityId: 'E-VG', vendorId: V.arch, invoiceNumber: 'SLA-1098', invoiceDate: '2026-10-20', description: 'Schematic design', lines: [dev(vg, '02-100', 99000, 'SD phase', vArch)] }, 'paid');
+  bill({ entityId: 'E-VG', vendorId: V.arch, invoiceNumber: 'SLA-1131', invoiceDate: '2026-12-02', description: 'Design development — progress', lines: [dev(vg, '02-100', 74250, 'DD phase', vArch)] }, 'approved');
+  bill({ entityId: 'E-VG', vendorId: V.legal, invoiceNumber: 'HC-12240', invoiceDate: '2026-12-11', description: 'Entitlement and REA counsel', lines: [dev(vg, '08-200', 18600, 'Legal — entitlements')] }, 'awaiting');
+  bill({ entityId: 'E-VG', vendorId: V.civil, invoiceNumber: 'BCE-631', invoiceDate: '2026-12-18', description: 'Preliminary civil and traffic study', lines: [dev(vg, '02-200', 36000, 'Preliminary civil')] }, 'review');
+  intercompanyTransfer(s, riley, { fromEntityId: 'E-HOLD', toEntityId: 'E-VG', amount: usd(250000), date: '2026-11-12', memo: 'Pre-development advance pending construction loan closing' });
+
+  // ---------- Stabilized properties: rent, operating costs, debt service ----------
+  const months = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+  const tenant = (entityId: ID, propertyId: ID, name: string, rent: number, nnn: number, leaseEnd: string, behind: (m: string) => 'paid' | 'partial' | 'open') => {
+    const c = createCustomer(s, riley, { name, type: 'tenant', entityId, propertyId, monthlyRent: usd(rent), leaseEnd });
+    for (const m of months) {
+      const inv = createInvoice(s, riley, { customerId: c.id, date: `${m}-01`, dueDate: `${m}-10`, description: `${m} base rent and NNN reimbursements`, lines: [{ accountNumber: '4000', amount: usd(rent), description: 'Base rent' }, { accountNumber: '4100', amount: usd(nnn), description: 'CAM / NNN estimate' }] });
+      const st = behind(m);
+      if (st !== 'open') {
+        const amt = st === 'paid' ? inv.total : usd(Math.round(rent * 0.5));
+        receivePayment(s, riley, { customerId: c.id, date: `${m}-05`, amount: amt, bankAccountId: BANK[entityId], reference: `ACH ${m}`, applications: [{ invoiceId: inv.id, amount: amt }] });
+      }
+    }
+  };
+  tenant('E-GENEVA', 'PROP-GENEVA', 'Northwind Logistics (fictional)', 92000, 18500, '2031-05-31', () => 'paid');
+  tenant('E-GENEVA', 'PROP-GENEVA', 'Cobalt Robotics (fictional)', 61000, 12200, '2029-02-28', (m) => (m === '2026-12' ? 'open' : 'paid'));
+  tenant('E-GENEVA', 'PROP-GENEVA', 'Alpine Outfitters Distribution (fictional)', 38500, 7700, '2027-08-31', (m) => (m <= '2026-09' ? 'paid' : m === '2026-10' ? 'partial' : 'open'));
+  tenant('E-FREEDOM', 'PROP-FREEDOM', 'Lakeshore Title Group (fictional)', 34000, 6100, '2028-11-30', () => 'paid');
+  tenant('E-FREEDOM', 'PROP-FREEDOM', 'Brightpath Dental Partners (fictional)', 27500, 4900, '2030-03-31', (m) => (m === '2026-12' ? 'open' : 'paid'));
+
+  const opex = (entityId: ID, vendorId: ID, prefix: string, account: string, amount: number, what: string, decPaid = false) => {
+    months.forEach((m, i) => bill({ entityId, vendorId, invoiceNumber: `${prefix}-${m.replace('-', '')}`, invoiceDate: `${m}-06`, description: `${what} — ${m}`, lines: [{ accountNumber: account, amount: usd(amount), description: what }] }, i < 5 || decPaid ? 'paid' : 'approved', i < 5 ? undefined : `${m}-22`, i < 5 ? 'ach' : 'check'));
+  };
+  opex('E-GENEVA', V.landscape, 'GPL-G', '6100', 4200, 'Grounds and snow removal');
+  opex('E-GENEVA', V.utility, 'FRU-G', '6000', 9800, 'Common-area utilities', true);
+  opex('E-GENEVA', V.insurance, 'SPI-G', '6300', 7400, 'Property insurance installment');
+  opex('E-FREEDOM', V.janitorial, 'CJ-F', '6000', 3900, 'Janitorial service');
+  opex('E-FREEDOM', V.utility, 'FRU-F', '6000', 6200, 'Building utilities', true);
+  opex('E-FREEDOM', V.insurance, 'SPI-F', '6300', 2900, 'Property insurance installment');
+  for (const m of months) {
+    for (const [e, tax, interest, principal] of [['E-GENEVA', 17650, 92625, 19400], ['E-FREEDOM', 6830, 31467, 7100]] as const) {
+      postEntry(s, riley, { entityId: e, date: `${m}-28`, memo: `Property tax accrual — ${m}`, kind: 'adjusting', idempotencyKey: `tax:${e}:${m}`, lines: [{ accountNumber: '6200', debit: usd(tax) }, { accountNumber: '2100', credit: usd(tax) }] });
+      postEntry(s, riley, { entityId: e, date: `${m}-01`, memo: `Mortgage payment — ${m}`, idempotencyKey: `debt:${e}:${m}`, lines: [{ accountNumber: '7000', debit: usd(interest), memo: 'Interest' }, { accountNumber: '2600', debit: usd(principal), memo: 'Principal' }, { accountNumber: '1000', credit: usd(interest + principal), memo: 'LOAN PAYMENT' }] });
+    }
+  }
+  // Owner distribution from Geneva (reduces the owners' investment accounts; eliminates on consolidation).
+  postEntry(s, riley, { entityId: 'E-GENEVA', date: '2026-10-20', memo: 'Q3 owner distribution', idempotencyKey: 'dist:geneva:q3', lines: [{ accountNumber: '3100', debit: usd(120000), counterpartyEntityId: 'E-HOLD' }, { accountNumber: '3100', debit: usd(30000), counterpartyEntityId: 'E-DEP' }, { accountNumber: '1000', credit: usd(150000), memo: 'DISTRIBUTION' }] });
+  postEntry(s, riley, { entityId: 'E-HOLD', date: '2026-10-20', memo: 'Q3 distribution received — Geneva Industrial SPE', idempotencyKey: 'dist:geneva:q3:hold', lines: [{ accountNumber: '1000', debit: usd(120000), memo: 'DISTRIBUTION' }, { accountNumber: '1800', credit: usd(120000), counterpartyEntityId: 'E-GENEVA' }] });
+  postEntry(s, riley, { entityId: 'E-DEP', date: '2026-10-20', memo: 'Q3 distribution received — Geneva Industrial SPE', idempotencyKey: 'dist:geneva:q3:dep', lines: [{ accountNumber: '1000', debit: usd(30000), memo: 'DISTRIBUTION' }, { accountNumber: '1800', credit: usd(30000), counterpartyEntityId: 'E-GENEVA' }] });
+
+  // ---------- Service companies ----------
+  const stone = createCustomer(s, riley, { name: 'Stonebridge Partners (fictional client)', type: 'customer', entityId: 'E-DEV' });
+  const i1 = createInvoice(s, riley, { customerId: stone.id, date: '2026-10-01', dueDate: '2026-10-31', description: 'Development management fee — Q3', lines: [{ accountNumber: '4200', amount: usd(85000), description: 'Development fee' }] });
+  receivePayment(s, riley, { customerId: stone.id, date: '2026-10-22', amount: usd(85000), bankAccountId: 'BANK-DEV', reference: 'WIRE', applications: [{ invoiceId: i1.id, amount: usd(85000) }] });
+  createInvoice(s, riley, { customerId: stone.id, date: '2026-12-15', dueDate: '2027-01-14', description: 'Development management fee — Q4', lines: [{ accountNumber: '4200', amount: usd(85000), description: 'Development fee' }] });
+  const hoa = createCustomer(s, riley, { name: 'Canyon Ridge Owners Association (fictional client)', type: 'customer', entityId: 'E-MGMT' });
+  for (const m of months) {
+    const inv = createInvoice(s, riley, { customerId: hoa.id, date: `${m}-01`, dueDate: `${m}-15`, description: `Management fee — ${m}`, lines: [{ accountNumber: '4300', amount: usd(12500), description: 'Management fee' }] });
+    if (m !== '2026-12') receivePayment(s, riley, { customerId: hoa.id, date: `${m}-12`, amount: usd(12500), bankAccountId: 'BANK-MGMT', reference: 'CHECK', applications: [{ invoiceId: inv.id, amount: usd(12500) }] });
+  }
+  for (const m of ['2026-10', '2026-11', '2026-12'])
+    bill({ entityId: 'E-DEV', vendorId: V.payroll, invoiceNumber: `KPS-${m.replace('-', '')}`, invoiceDate: `${m}-25`, description: `Payroll funding — ${m}`, lines: [{ accountNumber: '6600', amount: usd(48000), description: 'Salaries and payroll taxes' }] }, m === '2026-12' ? 'awaiting' : 'paid', `${m}-27`);
+
+  // ---------- Bank activity: cleared items are matched; December items after the 15th are left outstanding ----------
+  const CUTOFF = '2026-12-15';
+  for (const b of s.bankAccounts) {
+    for (const c of cashLines(s, b.id)) {
+      if (c.je.date > CUTOFF) continue;
+      const opening = c.je.kind === 'opening';
+      const t = addBankTxn(s, riley, { bankAccountId: b.id, date: opening ? c.je.date : addDays(c.je.date, 1), amount: c.signed, description: opening ? 'OPENING BALANCE' : feedDescription(c), source: 'simulated_feed', simulatedFromLineId: c.line.id });
+      acceptMatch(s, riley, t.id, c.line.id);
+    }
+  }
+  // One December check has reached the bank but is not matched yet, so the reconciliation screen opens with a suggestion to review.
+  for (const c of cashLines(s, 'BANK-GENEVA').filter((x) => !x.reconciled))
+    addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: addDays(c.je.date, 2), amount: c.signed, description: `CHECK PAID FRONT RANGE UTILITIES [SIMULATED ${c.line.id}]`, source: 'simulated_feed', simulatedFromLineId: c.line.id });
+  addBankTxn(s, riley, { bankAccountId: 'BANK-PAYSON', date: '2026-12-18', amount: usd(-45), description: 'MONTHLY ANALYSIS FEE [SIMULATED]', source: 'simulated_feed' });
+  addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: '2026-12-19', amount: usd(-30), description: 'WIRE FEE [SIMULATED]', source: 'simulated_feed' });
+
+  for (const e of s.entities) closePeriod(s, riley, e.id, '2026-10');
+  return s;
+}
