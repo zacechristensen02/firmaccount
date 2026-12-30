@@ -130,6 +130,17 @@ General accounting practice; not reviewed by a CPA. Book figures only.
 - **Compliance**: `complianceIssues(vendor, date)` is the single check used by the payment engine, the payment form and
   the compliance page, so they cannot disagree.
 
+## Commitment control (`domain/commitments.ts`)
+
+Budget and planning records; nothing here reaches the ledger.
+
+- **Potential change orders** add one figure to the cost report, `exposure`, and two derived ones
+  (`forecastWithExposure`, `varianceWithExposure`). No other field of the report reads them.
+- **Budget transfers** are stored as a transfer record plus two budget revisions carrying its id, so every existing
+  reader of revised budget picks them up unchanged. A deferred database trigger checks the pair balances at commit.
+- **Contingency** is derived from the budget log and the cost report each time; nothing about it is stored except the
+  project's alert level.
+
 ## Authorization
 
 `core.ts` — every domain operation calls `assertAccess(user, entityId)` and `assertRole(user, action, ...roles)` before
@@ -176,7 +187,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-51 tables in nine files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+53 tables in ten files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

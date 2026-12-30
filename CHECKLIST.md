@@ -23,17 +23,17 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 169 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 183 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests and 24 AP corrections tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests and 14 commitment control tests (below).
 
 ## Server build (branch `server-build`)
 
 | Step | Status |
 | --- | --- |
 | 1. Apply migrations to Supabase | **Not done** — no project available. Migrations apply cleanly to local Postgres. |
-| 2. Tables for every sub-ledger | **Done.** 51 tables (10 added in Phase 3, 5 in AP corrections; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
+| 2. Tables for every sub-ledger | **Done.** 53 tables (10 added in Phase 3, 5 in AP corrections, 2 in commitment control; earlier versions of this file undercounted), multi-tenant keys, entity-scoped foreign keys, integer cents. |
 | 3. Supabase Auth sign-in | **Written, never run.** Sign-in screen with email + password and an authenticator-code step. No project to test against. Linking a sign-in to an application user is a manual database step; there is no admin screen for it. |
 | 4. Writes only through server functions | **Done and tested locally.** 35 commands, one transaction each, row-level security read-only, direct writes revoked. Edge Function wrapper written but never run. |
 | 4b. Reads | **Done and tested locally.** `app_snapshot()` returns what the caller may read in one call. |
@@ -255,6 +255,55 @@ Demo figures that moved: Geneva insurance expense $44,400.00 → $43,800.00, so 
 $1,461,720.00 and net income $474,291.95 → $474,891.95; Accounts Payable $1,407,650.00 → $1,407,050.00. Cash, total
 assets, the Payson budget and loan are unchanged (the reissued check replaces the voided one; the back-charge is not yet
 posted).
+
+## Commitment and budget control (branch `commitment-control`)
+
+Steps 1–3 of five are built. Steps 4–5 have not been started.
+
+**These are budget and planning records. None of them posts to the general ledger or changes a financial statement.**
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Potential change orders | **Done** | Development → Potential Change Orders; Project Forecasting |
+| 2. Budget transfers | **Done** | Development → Budget Transfers |
+| 3. Contingency drawdown | **Done** | Development → Budget Transfers → Contingency |
+| 4. Buyout tracking | Not started | — |
+| 5. Schedule-of-values line control | Not started | — |
+
+What works:
+- Potential change orders: a log per project with cost code, optional contract, estimate (negative for an expected
+  credit), likelihood, and who raised it. Open items show on Project Forecasting as a "potential exposure" column, with
+  forecast and variance shown with and without it. They never change commitments or the forecast used (tested by removing
+  them and comparing). An item can be re-estimated, dropped with a reason, or converted once into a pending change order
+  that then follows the existing approval.
+- Budget transfers: a project manager or controller proposes; a different person with the controller role approves.
+  Approval writes two equal and opposite budget revisions, so the project total cannot change. A transfer cannot take a
+  cost code below what is committed or spent, counting other transfers already waiting, and this is re-checked at approval.
+  The budget log shows original, transfers in and out, other revisions, and revised budget for every cost code.
+- Contingency: starting amount, each transfer out with its reason and approver, transfers back in, anything charged
+  directly, remaining, and remaining as a percent of forecast cost still to complete. An alert level per project
+  (default 5%) flags the tab and the report when remaining falls below it.
+- Eight new commands (78 in total), in demo mode and database mode; migration 0010. The database checks when a save
+  commits that every transfer is exactly two balancing revisions on its two cost codes.
+
+Limits of what was built:
+- Exposure is shown at its full estimate. It is not weighted by likelihood and is never added to the forecast used.
+- A converted item's change order can be priced differently from the estimate; the estimate is kept on the item only.
+- "Committed or spent" for a transfer is the larger of revised commitments and incurred cost plus remaining commitments.
+  Pending change orders and open exposure do not hold budget back.
+- A transfer cannot be reversed; move the budget back with another transfer. Transfers are within one project only.
+- Contingency is whatever is budgeted on cost codes in the Contingency category. There is one pool per project: no
+  separate owner, design or construction contingency.
+- The alert is a display flag. It does not block anything and sends no notification.
+- Budget revisions that change the project total still exist on Development Budgets and need only a controller or executive.
+
+Demo data: two open potential change orders ($28,000 medium, $64,000 low); CO-02 now starts as a potential change order
+that was converted; $18,000 moved from contingency to Utilities and approved; $45,000 from contingency to Site Work
+awaiting the controller.
+
+Demo figures that moved: Payson budget by cost code only. Utilities $420,000 → $438,000 and Contingency $500,000 →
+$482,000. Total budget ($14,020,000), forecast ($14,065,000), variance (−$45,000), commitments and every ledger balance
+are unchanged. Approving the waiting transfer brings the forecast to $14,020,000 and the variance to zero.
 
 ## Planned (not started)
 

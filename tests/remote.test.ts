@@ -35,7 +35,7 @@ beforeAll(async () => {
   await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
   await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-  await pg.exec(sqlFile('0003_row_level_security.sql')); await pg.exec(sqlFile('0004_snapshot.sql')); await pg.exec(sqlFile('0005_phase2_draws_retainage_waivers.sql')); await pg.exec(sqlFile('0006_forecast_overrides.sql')); await pg.exec(sqlFile('0007_phase3_interest_fixed_assets.sql')); await pg.exec(sqlFile('0008_phase3_close_recurring.sql')); await pg.exec(sqlFile('0009_ap_corrections_compliance.sql'));
+  await pg.exec(sqlFile('0003_row_level_security.sql')); await pg.exec(sqlFile('0004_snapshot.sql')); await pg.exec(sqlFile('0005_phase2_draws_retainage_waivers.sql')); await pg.exec(sqlFile('0006_forecast_overrides.sql')); await pg.exec(sqlFile('0007_phase3_interest_fixed_assets.sql')); await pg.exec(sqlFile('0008_phase3_close_recurring.sql')); await pg.exec(sqlFile('0009_ap_corrections_compliance.sql')); await pg.exec(sqlFile('0010_commitment_control.sql'));
   org = await loadDemoOrganization(db);
   await linkAuthUser(db, org, 'U-RILEY', AUTH.riley); await linkAuthUser(db, org, 'U-TAYLOR', AUTH.taylor); await linkAuthUser(db, org, 'U-JORDAN', AUTH.jordan);
 }, 300000);

@@ -136,6 +136,8 @@ export interface BudgetRow {
   /** Cost still to come actually used: the override when one is set, otherwise the calculated figure. */
   toComplete: Cents; overridden: boolean; overrideReason?: string; overrideBy?: ID; overrideAt?: string;
   /** actual + toComplete */ forecastAtCompletion: Cents; variance: Cents; pctComplete: number;
+  /** Open potential change orders on this cost code. Shown beside the forecast; never part of commitments or of forecastAtCompletion. */
+  exposure: Cents; /** forecastAtCompletion + exposure */ forecastWithExposure: Cents; /** revisedBudget − forecastWithExposure */ varianceWithExposure: Cents;
 }
 export interface BudgetReport { project: Project; rows: BudgetRow[]; totals: Omit<BudgetRow, 'costCode'> }
 
@@ -150,7 +152,7 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
   const row = (ccId: ID) => {
     let r = acc.get(ccId);
     if (!r) acc.set(ccId, (r = { originalBudget: 0, revisions: 0, revisedBudget: 0, originalCommitments: 0, approvedCOs: 0, pendingCOs: 0,
-      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, calcToComplete: 0, calcForecast: 0, toComplete: 0, overridden: false, forecastAtCompletion: 0, variance: 0, pctComplete: 0 }));
+      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, calcToComplete: 0, calcForecast: 0, toComplete: 0, overridden: false, forecastAtCompletion: 0, variance: 0, pctComplete: 0, exposure: 0, forecastWithExposure: 0, varianceWithExposure: 0 }));
     return r;
   };
   for (const b of s.budgetLines.filter((x) => x.projectId === projectId)) {
@@ -177,6 +179,7 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
   }
   for (const c of s.vendorCredits) if (c.status === 'approved') for (const l of c.lines)
     if (l.projectId === projectId && l.costCodeId && l.contractId && contractIds.has(l.contractId)) row(l.costCodeId).billedOnContracts -= l.amount;
+  for (const pc of s.potentialChanges) if (pc.projectId === projectId && pc.status === 'open') row(pc.costCodeId).exposure += pc.amount;
   const rows: BudgetRow[] = [];
   for (const [ccId, r] of acc) {
     r.revisedBudget = r.originalBudget + r.revisions;
@@ -190,12 +193,13 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
     else r.toComplete = r.calcToComplete;
     r.forecastAtCompletion = r.actual + r.toComplete;
     r.variance = r.revisedBudget - r.forecastAtCompletion;
+    r.forecastWithExposure = r.forecastAtCompletion + r.exposure; r.varianceWithExposure = r.revisedBudget - r.forecastWithExposure;
     r.pctComplete = r.forecastAtCompletion > 0 ? r.actual / r.forecastAtCompletion : 0;
     rows.push({ ...r, costCode: must(s.costCodes.find((c) => c.id === ccId), 'Cost code') });
   }
   rows.sort((a, b) => a.costCode.code.localeCompare(b.costCode.code));
   const keys = ['originalBudget', 'revisions', 'revisedBudget', 'originalCommitments', 'approvedCOs', 'pendingCOs', 'revisedCommitments', 'actual', 'paid',
-    'billedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'calcToComplete', 'calcForecast', 'toComplete', 'forecastAtCompletion', 'variance'] as const;
+    'billedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'calcToComplete', 'calcForecast', 'toComplete', 'forecastAtCompletion', 'variance', 'exposure', 'forecastWithExposure', 'varianceWithExposure'] as const;
   const totals = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + r[k], 0)])) as unknown as Omit<BudgetRow, 'costCode'>;
   totals.pctComplete = totals.forecastAtCompletion > 0 ? totals.actual / totals.forecastAtCompletion : 0;
   totals.overridden = rows.some((r) => r.overridden);

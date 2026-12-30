@@ -113,12 +113,14 @@ export interface Project {
   status: 'planning' | 'active' | 'complete';
   /** Set when the project's cost is first moved out of Construction in Progress. Interest is expensed from this date. */
   placedInServiceDate?: ISODate; disposition?: 'operating' | 'held_for_sale';
+  /** Warn when remaining contingency is below this share of cost still to complete, in basis points. Default 500 (5%). */
+  contingencyAlertBps?: number;
 }
 export type CostCategory = 'land' | 'soft' | 'hard' | 'financing' | 'contingency';
 export interface CostCode { id: ID; code: string; name: string; category: CostCategory }
 export interface BudgetLine {
   id: ID; projectId: ID; costCodeId: ID; original: Cents;
-  revisions: { id: ID; amount: Cents; date: ISODate; memo: string; approvedBy: ID }[];
+  revisions: { id: ID; amount: Cents; date: ISODate; memo: string; approvedBy: ID; /** set when the revision is one side of a budget transfer */ transferId?: ID }[];
   /** A person's estimate of cost still to come, replacing the calculated figure. All four fields are set together or not at all. */
   forecastToComplete?: Cents; forecastReason?: string; forecastBy?: ID; forecastAt?: string;
 }
@@ -194,6 +196,18 @@ export interface RecurringTemplate {
   lines: TemplateLine[]; /** occurrences a person chose not to post */ skipped: string[]; createdBy: ID; createdAt: string;
 }
 
+/** Cost exposure that is known about but is not yet a change order. A planning record: it never touches commitments or the ledger. */
+export interface PotentialChange {
+  id: ID; projectId: ID; entityId: ID; costCodeId: ID; contractId?: ID; description: string; /** the best current estimate; may be negative for an expected credit */ amount: Cents;
+  likelihood: 'low' | 'medium' | 'high'; status: 'open' | 'converted' | 'dropped'; date: ISODate; raisedBy: ID; raisedAt: string;
+  changeOrderId?: ID; closedBy?: ID; closedAt?: string; /** why it was dropped */ note?: string;
+}
+/** Budget moved from one cost code to another inside a project. The project's total budget does not change. */
+export interface BudgetTransfer {
+  id: ID; projectId: ID; entityId: ID; fromCostCodeId: ID; toCostCodeId: ID; amount: Cents; date: ISODate; reason: string;
+  status: 'pending' | 'approved' | 'rejected'; proposedBy: ID; decidedBy?: ID; decidedAt?: string; note?: string;
+}
+
 export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
@@ -223,6 +237,7 @@ export interface State {
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
+  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

@@ -5,6 +5,7 @@ import { approveBill, createBill, createVendor, payBill, pendingRoles, submitBil
 import { applyCredit, approveCredit, createCredit, setComplianceRule, voidPayment } from './apCorrections';
 import { createCustomer, createInvoice, receivePayment } from './ar';
 import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
+import { approveBudgetTransfer, convertPotential, proposeBudgetTransfer, raisePotential } from './commitments';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -164,7 +165,16 @@ export function seedState(): State {
   decideChangeOrder(s, riley, co1.id, 'approved');
   const co3 = addChangeOrder(s, morgan, { contractId: gc, number: 'CO-03', costCodeId: cc('03-200'), amount: usd(18000), description: 'Relocated fire hydrant per city review', date: '2026-10-22' });
   decideChangeOrder(s, riley, co3.id, 'approved');
-  addChangeOrder(s, morgan, { contractId: gc, number: 'CO-02', costCodeId: cc('04-100'), amount: usd(38000), description: 'Thickened slab at dock positions (pending pricing review)', date: '2026-12-08' });
+  // CO-02 began as a potential change order and was converted once the contractor priced it; it is still awaiting approval.
+  const slab = raisePotential(s, morgan, { projectId: payson, costCodeId: cc('04-100'), contractId: gc, description: 'Thickened slab at dock positions (pending pricing review)', amount: usd(38000), likelihood: 'high', date: '2026-11-20' });
+  convertPotential(s, morgan, { potentialId: slab.id, number: 'CO-02', date: '2026-12-08' });
+  // Two items are still only exposure: known about, not yet priced or agreed.
+  raisePotential(s, morgan, { projectId: payson, costCodeId: cc('03-300'), contractId: gc, description: 'Rock encountered at footing line F — possible over-excavation and haul-off', amount: usd(28000), likelihood: 'medium', date: '2026-12-11' });
+  raisePotential(s, morgan, { projectId: payson, costCodeId: cc('06-200'), description: 'Utility may require a larger transformer pad and secondary conduit', amount: usd(64000), likelihood: 'low', date: '2026-12-17' });
+  // Budget transfers out of contingency: the hydrant change order is funded and approved; funding the soils change order waits for the controller.
+  const hydrant = proposeBudgetTransfer(s, morgan, { projectId: payson, fromCostCodeId: cc('09-100'), toCostCodeId: cc('03-200'), amount: usd(18000), date: '2026-10-23', reason: 'Fund CO-03, relocated fire hydrant' });
+  approveBudgetTransfer(s, riley, { transferId: hydrant.id });
+  proposeBudgetTransfer(s, morgan, { projectId: payson, fromCostCodeId: cc('09-100'), toCostCodeId: cc('03-100'), amount: usd(45000), date: '2026-12-19', reason: 'Fund CO-01, unsuitable soils over-excavation' });
 
   const P = 'E-PAYSON';
   bill({ entityId: P, vendorId: V.title, invoiceNumber: 'CTE-88410', invoiceDate: '2026-07-08', description: 'Land closing — 9.4 acres', lines: [dev(payson, '01-100', 2100000, 'Land purchase at closing')] }, 'paid', '2026-07-08', 'wire');

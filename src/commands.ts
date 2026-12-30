@@ -5,6 +5,7 @@ import { approveBill, createBill, createVendor, payBill, rejectBill, scheduleBil
 import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
 import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
+import { approveBudgetTransfer, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
@@ -116,6 +117,15 @@ export const COMMANDS: Record<string, Command> = {
   'credit.apply': { shape: { creditId: 's', applications: 'a' }, run: (s, a, i) => applyCredit(s, a, i as any) },
   'vendor.updateCompliance': { shape: { vendorId: 's', w9OnFile: 'b', coiExpires: 's?' }, run: (s, a, i) => updateVendorCompliance(s, a, i as any) },
   'compliance.setRule': { shape: { rule: 's', mode: 's' }, run: (s, a, i) => setComplianceRule(s, a, i as any) },
+  // ---- Commitment and budget control. Planning and budget records only: none of these posts to the general ledger.
+  'pco.raise': { shape: { projectId: 's', costCodeId: 's', contractId: 's?', description: 's', amount: 'i', likelihood: 's', date: 's' }, run: (s, a, i) => raisePotential(s, a, i as any) },
+  'pco.update': { shape: { potentialId: 's', amount: 'i', likelihood: 's', description: 's', contractId: 's?' }, run: (s, a, i) => updatePotential(s, a, i as any) },
+  'pco.convert': { shape: { potentialId: 's', number: 's', date: 's', amount: 'i?', contractId: 's?' }, run: (s, a, i) => convertPotential(s, a, i as any) },
+  'pco.drop': { shape: { potentialId: 's', reason: 's' }, run: (s, a, i) => dropPotential(s, a, i as any) },
+  'budget.transfer': { shape: { projectId: 's', fromCostCodeId: 's', toCostCodeId: 's', amount: 'i', date: 's', reason: 's' }, run: (s, a, i) => proposeBudgetTransfer(s, a, i as any) },
+  'budget.approveTransfer': { shape: { transferId: 's' }, run: (s, a, i) => approveBudgetTransfer(s, a, i as any) },
+  'budget.rejectTransfer': { shape: { transferId: 's', reason: 's' }, run: (s, a, i) => rejectBudgetTransfer(s, a, i as any) },
+  'project.setContingencyAlert': { shape: { projectId: 's', bps: 'i' }, run: (s, a, i) => setContingencyAlert(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

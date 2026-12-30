@@ -40,6 +40,8 @@ export const COLLECTIONS: Collection[] = [
   { key: 'budgetLines', table: 'budget_lines', children: [{ field: 'revisions', table: 'budget_revisions', fk: 'budget_line_id', mode: 'append' }] },
   { key: 'contracts', table: 'contracts', children: [{ field: 'lines', table: 'contract_lines', fk: 'contract_id', mode: 'replace' }] },
   { key: 'changeOrders', table: 'change_orders' },
+  { key: 'potentialChanges', table: 'potential_changes' },
+  { key: 'budgetTransfers', table: 'budget_transfers' },
   { key: 'journal', table: 'journal_entries', frozen: true, children: [{ field: 'lines', table: 'journal_lines', fk: 'entry_id', mode: 'append' }],
     // `reversedById` is derived from the reversing entry's reverses_id, so the original row is never touched.
     toRow: (o) => { const { source, reversedById: _derived, ...rest } = o; return { ...rest, sourceType: source.type, sourceId: source.id ?? null }; },
