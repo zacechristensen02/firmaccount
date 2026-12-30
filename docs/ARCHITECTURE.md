@@ -87,6 +87,24 @@ variance               = revised budget − forecast at completion
 Approving a bill moves cost from remaining commitment to incurred and leaves the forecast unchanged; paying it changes
 neither (tested). Pending change orders are displayed but excluded until approved.
 
+## Native accounting (Phase 3, steps 1–3)
+
+General accounting practice; not reviewed by a CPA. Book figures only.
+
+- **Interest** (`domain/interest.ts`): `interestPreview` rebuilds the loan's end-of-day balance for each day of the month
+  from the ledger, groups days into runs with the same balance and treatment, and computes
+  `round(balance × rate × days ÷ 360)` per run. `postInterest` requires the reviewed amount and refuses if it no longer
+  matches. Entry: Dr 1510 (project, Financing Costs) and/or Dr 7000, Cr the loan (reserve) or Cr 1000 (cash).
+- **Placed in service** (`domain/fixedAssets.ts`): a `ServiceTransfer` is proposed, then approved by a controller who did
+  not propose it. Its total is the project's CIP balance at proposal and is re-checked at approval. The credit to 1510
+  carries the project but no cost code, so the cost report by code (which reads project + cost code lines) is unchanged;
+  the CIP tie-out is therefore "cost reports less approved transfers".
+- **Depreciation**: the schedule is a pure function of the asset (`scheduledAccumulated(asset, month)`), so a run's amount
+  is always "schedule through this month less what is already posted". That makes skipped months catch up, makes a
+  repeat run post nothing, and ends every asset exactly at cost with no rounding drift.
+- **Tie-outs**: register cost = Land + Buildings; register accumulated = Accumulated Depreciation; funded draws +
+  reserve interest = the construction loan balance.
+
 ## Authorization
 
 `core.ts` — every domain operation calls `assertAccess(user, entityId)` and `assertRole(user, action, ...roles)` before
@@ -133,7 +151,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-32 tables in three files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+43 tables in seven files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.
@@ -150,8 +168,8 @@ row-level security with write privileges revoked.
    linking sign-ins to users; live updates; document storage for invoice files.
 2. **Phase 2:** built — retainage release, lien waiver tracking, construction draws, draw review agent, forecast
    overrides. Remaining: lender templates, PO matching, forecast cash-flow curves.
-3. **Phase 3:** fixed assets and depreciation, CIP capitalization and transfers, capitalized interest, recurring and
-   auto-reversing entries, cash-flow statement, year-end close, NCI.
+3. **Phase 3:** built — capitalized interest, placing in service, fixed asset register and depreciation. Remaining:
+   cash-flow statement, year-end close, recurring and auto-reversing entries, NCI.
 4. **Phase 4:** leases and rent escalations, CAM/NNN, debt amortization and covenants, capital accounts, calls,
    distributions, waterfalls, forecasting.
 5. **Integrations**, in order of leverage: Plaid (bank feeds) → email/OCR intake → QuickBooks Online (integration mode) →

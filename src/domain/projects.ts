@@ -198,6 +198,14 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
   return { project, rows, totals };
 }
 
+/** What is still sitting in Construction in Progress for a project: every CIP posting tagged to it, including transfers out. */
+export function projectCipBalance(s: State, projectId: ID): Cents {
+  const cip = new Set(s.accounts.filter((a) => a.role === 'cip').map((a) => a.id));
+  let bal = 0;
+  for (const je of s.journal) for (const l of je.lines) if (l.projectId === projectId && cip.has(l.accountId)) bal += l.debit - l.credit;
+  return bal;
+}
+
 /** Budget remaining for a cost code before a proposed new cost (used to flag overruns at invoice entry). */
 export function budgetHeadroom(s: State, projectId: ID, costCodeId: ID): Cents | null {
   const r = budgetReport(s, projectId).rows.find((x) => x.costCode.id === costCodeId);

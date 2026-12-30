@@ -304,7 +304,7 @@ describe('financial statement reconciliation', () => {
     const k = Object.fromEntries(kpis(s, all(), ASOF).map((x) => [x.key, x.value])), bs = balanceSheet(s, all(), ASOF, true);
     expect(k.assets).toBe(bs.totalAssets); expect(k.liabilities).toBe(bs.totalLiabilities); expect(k.equity).toBe(bs.totalEquity);
     expect(k.cash).toBe(roleBalance(s, all(), ['cash'])); expect(k.debt).toBe(roleBalance(s, all(), ['debt']));
-    expect(k.loanavail).toBe(usd(9400000 - 2600000));
+    expect(k.loanavail).toBe(usd(9400000 - 2600000) - 1037396);   // less two months of interest added to the loan
   });
   it('the demo portfolio is roughly $60M of assets', () => {
     const t = balanceSheet(s, all(), ASOF, true).totalAssets;
@@ -327,7 +327,7 @@ describe('AI guardrails', () => {
     const over = ask(s, U('U-RILEY'), 'Which development projects are projected to exceed budget?', undefined, ASOF);
     expect(over.headline).toContain('Payson Flex Industrial by $45,000');
     const avail = ask(s, U('U-RILEY'), 'How much construction loan availability remains?', undefined, ASOF);
-    expect(avail.headline).toContain('$6,800,000');
+    expect(avail.headline).toContain('$6,789,626');
     const late = ask(s, U('U-RILEY'), 'Which tenants are behind on rent?', undefined, ASOF);
     expect(late.detail.join(' ')).toContain('Alpine Outfitters');
   });

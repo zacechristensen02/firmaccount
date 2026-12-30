@@ -93,6 +93,7 @@ export const COA_TEMPLATE: [string, string, AccountType, AccountRole?][] = [
   ['1200', 'Accounts Receivable', 'asset', 'ar'],
   ['1300', 'Due from Affiliates', 'asset', 'ic_receivable'],
   ['1400', 'Prepaid Expenses', 'asset'],
+  ['1450', 'Real Estate Inventory — Held for Sale', 'asset', 'inventory'],
   ['1500', 'Land', 'asset', 'land'],
   ['1510', 'Construction in Progress', 'asset', 'cip'],
   ['1600', 'Buildings & Improvements', 'asset', 'building'],
@@ -122,6 +123,7 @@ export const COA_TEMPLATE: [string, string, AccountType, AccountRole?][] = [
   ['6700', 'Bank Fees', 'expense', 'ga'],
   ['7000', 'Interest Expense', 'expense', 'interest'],
   ['7100', 'Depreciation Expense', 'expense', 'depreciation'],
+  ['7900', 'Loss (Gain) on Disposal of Assets', 'expense', 'disposal'],
 ];
 export const accountId = (entityId: ID, number: string): ID => `${entityId}:${number}`;
 export function instantiateCoa(s: State, entityId: ID): void {

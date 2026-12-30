@@ -21,6 +21,8 @@ import { executeCommand, linkAuthUser, loadDemoOrganization, readState } from '.
 import type { Db } from '../server/repository';
 
 const base = seedState();
+/** Interest for September and October, added to the Payson loan from its interest reserve by the demo data. */
+const INT = 1037396;
 let s: State;
 beforeEach(() => { s = structuredClone(base); });
 const U = (id: string) => user(s, id);
@@ -138,9 +140,9 @@ describe('construction draws', () => {
   const draft = () => s.draws.find((d) => d.status === 'draft')!;
   it('demo draws funded through the workflow equal the loan balance in the ledger', () => {
     expect(s.draws.filter((d) => d.status === 'funded').map((d) => d.loanAmount)).toEqual([usd(600000), usd(1000000), usd(1000000)]);
-    expect(drawTieOut(s, 'LOAN-PAYSON')).toEqual({ draws: usd(2600000), ledger: usd(2600000), difference: 0 });
+    expect(drawTieOut(s, 'LOAN-PAYSON')).toEqual({ draws: usd(2600000), interest: INT, ledger: usd(2600000) + INT, difference: 0 });
     expect(s.journal.filter((j) => j.source.type === 'loan_draw').every((j) => !!j.source.id)).toBe(true);       // no manual draw entries remain
-    expect(kpis(s, all(), '2026-12-30').find((k) => k.key === 'loanavail')!.value).toBe(usd(6800000));
+    expect(kpis(s, all(), '2026-12-30').find((k) => k.key === 'loanavail')!.value).toBe(usd(6800000) - INT);
     tiesOut();
   });
   it('eligibility: approved, coded to the project, and not already in a draw — with the reason when excluded', () => {
@@ -164,7 +166,7 @@ describe('construction draws', () => {
     const p = drawPackage(s, draft().id);
     expect(p).toMatchObject({ gross: usd(1339000), retainageWithheld: usd(64000), retainageReleased: usd(40000), total: usd(1315000), loanAmount: usd(1315000), equityAmount: 0 });
     expect(p.gross - p.retainageWithheld + p.retainageReleased).toBe(p.total);
-    expect(p.loan).toMatchObject({ commitment: usd(9400000), funded: usd(2600000), reserved: 0, available: usd(6800000) }); expect(p.availabilityAfter).toBe(usd(5485000));
+    expect(p.loan).toMatchObject({ commitment: usd(9400000), funded: usd(2600000) + INT, reserved: 0, available: usd(6800000) - INT }); expect(p.availabilityAfter).toBe(usd(5485000) - INT);
     const tilt = p.rows.find((r) => r.costCode.code === '04-300')!, concrete = p.rows.find((r) => r.costCode.code === '04-100')!;
     expect(tilt).toMatchObject({ budget: usd(1900000), previous: 0, current: usd(520000), retainage: usd(26000), remaining: usd(1380000) });
     expect(concrete).toMatchObject({ previous: usd(1000000), current: usd(330000), toDate: usd(1330000), remaining: usd(120000) });
@@ -177,7 +179,7 @@ describe('construction draws', () => {
   it('cannot exceed remaining loan availability — at creation, on edit, at submission, or at funding', () => {
     const land = bill('CTE-88410').id;
     expect(code(() => createDraw(s, U('U-MORGAN'), { projectId: payson().id, date: '2026-12-20', billIds: [land], loanAmount: usd(2100000.01), note: '' }))).toBe('over_request');
-    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(3000000);                                       // only $400,000 left
+    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(3000000) + INT;                                       // only $400,000 left
     expect(code(() => createDraw(s, U('U-MORGAN'), { projectId: payson().id, date: '2026-12-20', billIds: [land], loanAmount: usd(400000.01), note: '' }))).toBe('over_availability');
     const d = createDraw(s, U('U-MORGAN'), { projectId: payson().id, date: '2026-12-20', billIds: [land], note: '' });
     expect(d.loanAmount).toBe(usd(400000));                                                                       // default = as much as the loan can fund
@@ -185,7 +187,7 @@ describe('construction draws', () => {
     expect(code(() => submitDraw(s, U('U-RILEY'), { drawId: draft().id, acknowledgeMissingWaivers: true }))).toBe('over_availability');   // draw #4 asks for $1.315M
     submitDraw(s, U('U-RILEY'), { drawId: d.id }); lenderApproveDraw(s, U('U-RILEY'), { drawId: d.id, date: '2026-12-22' });
     expect(loanPosition(s, 'LOAN-PAYSON')).toMatchObject({ reserved: usd(400000), available: 0 });                // an open draw reserves availability
-    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(2900000);                                       // lender cuts the commitment
+    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(2900000) + INT;                                       // lender cuts the commitment
     expect(code(() => fundDraw(s, U('U-RILEY'), { drawId: d.id, date: '2026-12-23' }))).toBe('over_availability');
   });
   it('submission is an authorized human step and warns about missing waivers', () => {
@@ -238,7 +240,7 @@ describe('AI construction draw agent', () => {
     expect(g.confidence).toBeLessThan(suggestDraw(s, payson().id, '2026-12-30').confidence);
   });
   it('caps the suggested loan request at availability and says equity is needed for the rest', () => {
-    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(3000000);
+    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(3000000) + INT;
     const g = suggestDraw(s, payson().id, '2026-12-30');
     expect(g.suggestedLoanAmount).toBe(usd(400000)); expect(g.notes.join(' ')).toContain('would need equity');
   });
@@ -306,7 +308,7 @@ describe('Phase 2 through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql']) await pg.exec(sqlFile(f));
     org = await loadDemoOrganization(db);
     await linkAuthUser(db, org, 'U-MORGAN', AUTH.morgan); await linkAuthUser(db, org, 'U-RILEY', AUTH.riley); await linkAuthUser(db, org, 'U-TAYLOR', AUTH.taylor);
   }, 300000);

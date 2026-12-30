@@ -3,7 +3,7 @@
 import { user } from './core';
 import type { State, User } from './types';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export function emptyState(): State {
   return {
@@ -11,6 +11,7 @@ export function emptyState(): State {
     vendors: [], customers: [], bills: [], payments: [], arInvoices: [], receipts: [], bankAccounts: [], bankTxns: [],
     projects: [], costCodes: [], budgetLines: [], contracts: [], changeOrders: [], loans: [], properties: [],
     retainageReleases: [], lienWaivers: [], draws: [],
+    interestAccruals: [], serviceTransfers: [], fixedAssets: [], depreciationRuns: [],
     approvalTiers: [], audit: [], aiLog: [],
   };
 }
@@ -29,13 +30,16 @@ export class LocalStorageAdapter implements PersistenceAdapter {
     try {
       const raw = localStorage.getItem(this.key);
       if (raw) { const s = JSON.parse(raw) as State; return s.version === SCHEMA_VERSION ? s : null; }
-      // Data saved by the Phase 1 build (version 3) is carried forward: it gains the Phase 2 collections, empty.
-      // Its loan draws stay as the journal entries they were; "Reset demo data" loads the new demo draws.
-      const old = localStorage.getItem('ledgerline.state.v3');
-      if (!old) return null;
-      const s = JSON.parse(old) as State;
-      if (s.version !== 3) return null;
-      return { ...s, version: SCHEMA_VERSION, retainageReleases: [], lienWaivers: [], draws: [] };
+      // Data saved by an earlier build is carried forward: it gains the newer collections, empty. Entries it already
+      // holds are untouched. "Reset demo data" loads the current demo company instead.
+      for (const v of [4, 3]) {
+        const old = localStorage.getItem('ledgerline.state.v' + v);
+        if (!old) continue;
+        const s = JSON.parse(old) as State;
+        if (s.version !== v) continue;
+        return { ...emptyState(), ...s, version: SCHEMA_VERSION };
+      }
+      return null;
     } catch { return null; }
   }
   save(s: State): void { try { localStorage.setItem(this.key, JSON.stringify(s)); } catch { /* storage unavailable: app keeps working in memory */ } }

@@ -9,6 +9,8 @@ import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
 import { createDraw, fundDraw, lenderApproveDraw, submitDraw, updateDraw, voidDraw } from './domain/draws';
 import { approveRelease, rejectRelease, requestRelease } from './domain/retainage';
+import { approveTransfer, disposeAsset, postDepreciation, proposeTransfer, registerAsset, rejectTransfer } from './domain/fixedAssets';
+import { postInterest } from './domain/interest';
 import { DomainError, type State, type User } from './domain/types';
 import { markWaiverReceived, recordWaiver } from './domain/waivers';
 
@@ -85,6 +87,15 @@ export const COMMANDS: Record<string, Command> = {
   'draw.void': { shape: { drawId: 's', reason: 's' }, run: (s, a, i) => voidDraw(s, a, i as any) },
   'forecast.override': { shape: { projectId: 's', costCodeId: 's', toComplete: 'i', reason: 's' }, run: (s, a, i) => overrideForecast(s, a, i as any) },
   'forecast.clear': { shape: { projectId: 's', costCodeId: 's' }, run: (s, a, i) => clearForecastOverride(s, a, i as any) },
+  // ---- Phase 3: capitalized interest, placing in service, fixed assets. Each posts only when a person runs it; the
+  // amount that person reviewed travels with the command and a changed calculation is refused.
+  'interest.post': { shape: { loanId: 's', period: 's', paidFrom: 's', expectedAmount: 'i', rateBps: 'i?' }, run: (s, a, i) => postInterest(s, a, i as any) },
+  'transfer.propose': { shape: { projectId: 's', date: 's', disposition: 's', components: 'a', note: 's' }, run: (s, a, i) => proposeTransfer(s, a, i as any) },
+  'transfer.approve': { shape: { transferId: 's' }, run: (s, a, i) => approveTransfer(s, a, i as any) },
+  'transfer.reject': { shape: { transferId: 's', reason: 's' }, run: (s, a, i) => rejectTransfer(s, a, i as any) },
+  'asset.register': { shape: { entityId: 's', name: 's', category: 's', cost: 'i', inServiceDate: 's', usefulLifeMonths: 'i', openingAccumulated: 'i', openingAsOf: 's', propertyId: 's?' }, run: (s, a, i) => registerAsset(s, a, i as any) },
+  'depreciation.post': { shape: { entityId: 's', period: 's', expectedTotal: 'i' }, run: (s, a, i) => postDepreciation(s, a, i as any) },
+  'asset.dispose': { shape: { assetId: 's', date: 's', proceeds: 'i', note: 's' }, run: (s, a, i) => disposeAsset(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

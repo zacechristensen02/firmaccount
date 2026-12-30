@@ -1,5 +1,7 @@
 // Portfolio metrics. Every figure is computed from ledger balances or sub-ledger records at call time —
 // nothing here is stored, cached or hardcoded, so the dashboard cannot drift from the books.
+import { registerTieOut, transferredOut } from './fixedAssets';
+import { reserveInterest } from './interest';
 import { openBalance } from './ap';
 import { invoiceOpen } from './ar';
 import { addDays, must } from './core';
@@ -112,12 +114,13 @@ export function controlChecks(s: State, entityIds: ID[]): { label: string; suble
   const ap = mine(s.bills).reduce((a, b) => a + openBalance(b), 0), ret = mine(s.bills).reduce((a, b) => a + (b.jeId ? b.retainageHeld : 0), 0) - mine(s.retainageReleases).reduce((a, r) => a + (r.status === 'approved' ? r.amount : 0), 0);
   const ar = mine(s.arInvoices).reduce((a, i) => a + invoiceOpen(i), 0), un = mine(s.receipts).reduce((a, r) => a + r.unapplied, 0);
   const row = (label: string, subledger: Cents, role: AccountRole) => { const ledger = roleBalance(s, entityIds, [role]); return { label, subledger, ledger, difference: subledger - ledger }; };
-  const drawRows = s.loans.filter((l) => entityIds.includes(l.entityId) && s.draws.some((d) => d.loanId === l.id && d.status === 'funded')).map((l) => {
-    const sub = s.draws.filter((d) => d.loanId === l.id && d.status === 'funded').reduce((a, d) => a + d.loanAmount, 0), ledger = loanBalance(s, l);
-    return { label: `Funded draws vs ${l.collateral} loan (${l.accountNumber})`, subledger: sub, ledger, difference: sub - ledger };
+  const drawRows = s.loans.filter((l) => entityIds.includes(l.entityId) && (s.draws.some((d) => d.loanId === l.id && d.status === 'funded') || reserveInterest(s, l.id) > 0)).map((l) => {
+    const sub = s.draws.filter((d) => d.loanId === l.id && d.status === 'funded').reduce((a, d) => a + d.loanAmount, 0) + reserveInterest(s, l.id), ledger = loanBalance(s, l);
+    return { label: `Funded draws + reserve interest vs ${l.collateral} loan (${l.accountNumber})`, subledger: sub, ledger, difference: sub - ledger };
   });
-  const cipSub = s.projects.filter((p) => entityIds.includes(p.entityId)).reduce((a, p) => a + budgetReport(s, p.id).totals.actual, 0);
+  // Cost placed in service has left Construction in Progress but stays in the project's cost report.
+  const cipSub = s.projects.filter((p) => entityIds.includes(p.entityId)).reduce((a, p) => a + budgetReport(s, p.id).totals.actual - transferredOut(s, p.id), 0);
   return [row('Open vendor bills vs A/P (2000)', ap, 'ap'), row('Retainage held, net of releases, vs Retainage Payable (2050)', ret, 'retainage'),
     row('Open invoices vs A/R (1200)', ar, 'ar'), row('Unapplied receipts vs Unapplied Cash (2150)', un, 'unapplied_cash'),
-    row('Project cost reports vs Construction in Progress (1510)', cipSub, 'cip'), ...drawRows];
+    row('Project cost reports, less cost placed in service, vs Construction in Progress (1510)', cipSub, 'cip'), ...drawRows, ...registerTieOut(s, entityIds)];
 }

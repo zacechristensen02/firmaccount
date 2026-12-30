@@ -3,6 +3,7 @@
 // Lifecycle: draft → submitted (authorized person) → lender_approved → funded. A draw that is not yet funded can be voided.
 import { openBalance } from './ap';
 import { assertAccess, assertRole, audit, fail, must, nextId } from './core';
+import { reserveInterest } from './interest';
 import { balances, postEntry, roleBalance } from './ledger';
 import { allocate, fmt, type Cents } from './money';
 import { budgetReport } from './projects';
@@ -191,7 +192,7 @@ export function drawPackage(s: State, drawId: ID): DrawPackage {
   const loan = loanPosition(s, draw.loanId, draw.id), sum = total(draw);
   // Equity: what the budget needs beyond the loan commitment, and how much of the cost paid so far the loan did not fund.
   const equityRequired = Math.max(0, report.totals.revisedBudget - loan.commitment);
-  const equityFunded = Math.max(0, report.totals.paid - loan.funded);
+  const equityFunded = Math.max(0, report.totals.paid - (loan.funded - reserveInterest(s, loan.loan.id))); // interest added to the loan paid no invoice
   const contracts = s.contracts.filter((c) => c.projectId === project.id && c.status !== 'draft');
   const sov = contracts.flatMap((c) => c.lines.map((l) => {
     const co = s.changeOrders.filter((x) => x.contractId === c.id && x.costCodeId === l.costCodeId && x.status === 'approved').reduce((a, x) => a + x.amount, 0);
@@ -209,7 +210,8 @@ export function drawPackage(s: State, drawId: ID): DrawPackage {
 /** Cash the project entity holds, for context on the draw screen. */
 export const projectCash = (s: State, entityId: ID): Cents => roleBalance(s, [entityId], ['cash']);
 /** Draw records vs the ledger: funded draws must equal the construction loan balance for loans funded only through draws. */
-export function drawTieOut(s: State, loanId: ID): { draws: Cents; ledger: Cents; difference: Cents } {
-  const draws = s.draws.filter((d) => d.loanId === loanId && d.status === 'funded').reduce((a, d) => a + d.loanAmount, 0), ledger = loanPosition(s, loanId).funded;
-  return { draws, ledger, difference: draws - ledger };
+/** Funded draws plus interest added to the loan from the interest reserve must equal the loan's ledger balance. */
+export function drawTieOut(s: State, loanId: ID): { draws: Cents; interest: Cents; ledger: Cents; difference: Cents } {
+  const draws = s.draws.filter((d) => d.loanId === loanId && d.status === 'funded').reduce((a, d) => a + d.loanAmount, 0), interest = reserveInterest(s, loanId), ledger = loanPosition(s, loanId).funded;
+  return { draws, interest, ledger, difference: draws + interest - ledger };
 }

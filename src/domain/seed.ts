@@ -9,6 +9,8 @@ import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
 import { addChangeOrder, createContract, createProject, decideChangeOrder, setBudget } from './projects';
 import { createDraw, fundDraw, lenderApproveDraw, submitDraw } from './draws';
+import { postDepreciation, depreciationPreview, registerAsset } from './fixedAssets';
+import { interestPreview, postInterest } from './interest';
 import { approveRelease, requestRelease } from './retainage';
 import { recordWaiver } from './waivers';
 import { emptyState } from './store';
@@ -187,6 +189,10 @@ export function seedState(): State {
     const d = createDraw(s, morgan, { projectId: payson, date, billIds: invoices.map(inv), loanAmount: usd(loanAmt), note: '' });
     submitDraw(s, riley, { drawId: d.id }); lenderApproveDraw(s, riley, { drawId: d.id, date }); fundDraw(s, riley, { drawId: d.id, date });
   }
+  // Construction interest: September and October are reviewed and posted, paid from the interest reserve (added to the
+  // loan) and capitalized to the project. November is left for a person to review on the Capitalized Interest page.
+  for (const period of ['2026-09', '2026-10'])
+    postInterest(s, riley, { loanId: 'LOAN-PAYSON', period, paidFrom: 'reserve', expectedAmount: interestPreview(s, 'LOAN-PAYSON', period).amount });
   // Partial retainage release: site work and excavation are complete, so part of what was withheld on them is let go.
   recordWaiver(s, avery, { contractId: gc, type: 'unconditional', scope: 'progress', amount: usd(2935500), throughDate: '2026-10-31', received: true, note: 'Through pay application #3' });
   const rel = requestRelease(s, morgan, { contractId: gc, amount: usd(40000), date: '2026-12-08', note: 'Site work and excavation complete' });
@@ -276,6 +282,23 @@ export function seedState(): State {
     addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: addDays(c.je.date, 2), amount: c.signed, description: `CHECK PAID FRONT RANGE UTILITIES [SIMULATED ${c.line.id}]`, source: 'simulated_feed', simulatedFromLineId: c.line.id });
   addBankTxn(s, riley, { bankAccountId: 'BANK-PAYSON', date: '2026-12-18', amount: usd(-45), description: 'MONTHLY ANALYSIS FEE [SIMULATED]', source: 'simulated_feed' });
   addBankTxn(s, riley, { bankAccountId: 'BANK-GENEVA', date: '2026-12-19', amount: usd(-30), description: 'WIRE FEE [SIMULATED]', source: 'simulated_feed' });
+
+  // ---------- Fixed asset register: the two stabilized properties, listed so the register equals their opening ledger balances ----------
+  const asset = (entityId: ID, propertyId: ID, name: string, category: Parameters<typeof registerAsset>[2]['category'], cost: number, inService: string, life: number, opening: number) =>
+    registerAsset(s, riley, { entityId, propertyId, name, category, cost: usd(cost), inServiceDate: inService, usefulLifeMonths: life, openingAccumulated: usd(opening), openingAsOf: opening ? '2026-06' : '' });
+  asset('E-GENEVA', 'PROP-GENEVA', 'Geneva Industrial — Land', 'land', 6000000, '2024-07-15', 0, 0);
+  asset('E-GENEVA', 'PROP-GENEVA', 'Geneva Industrial — Building shell', 'structure', 20800000, '2024-07-15', 468, 1000000);
+  asset('E-GENEVA', 'PROP-GENEVA', 'Geneva Industrial — Roof', 'roof', 1800000, '2024-07-15', 240, 170000);
+  asset('E-GENEVA', 'PROP-GENEVA', 'Geneva Industrial — Building systems', 'systems', 2200000, '2024-07-15', 180, 280000);
+  asset('E-GENEVA', 'PROP-GENEVA', 'Geneva Industrial — Site improvements', 'site', 1200000, '2024-07-15', 180, 150000);
+  asset('E-FREEDOM', 'PROP-FREEDOM', 'Freedom Office — Land', 'land', 1500000, '2023-10-01', 0, 0);
+  asset('E-FREEDOM', 'PROP-FREEDOM', 'Freedom Office — Building shell', 'structure', 6300000, '2023-10-01', 468, 400000);
+  asset('E-FREEDOM', 'PROP-FREEDOM', 'Freedom Office — Roof', 'roof', 600000, '2023-10-01', 240, 70000);
+  asset('E-FREEDOM', 'PROP-FREEDOM', 'Freedom Office — Building systems', 'systems', 1000000, '2023-10-01', 180, 130000);
+  asset('E-FREEDOM', 'PROP-FREEDOM', 'Freedom Office — Tenant improvements', 'tenant_improvements', 500000, '2023-10-01', 120, 100000);
+  // Depreciation is run month by month for July–October. November is left for a person to review and post.
+  for (const period of ['2026-07', '2026-08', '2026-09', '2026-10']) for (const e of ['E-GENEVA', 'E-FREEDOM'])
+    postDepreciation(s, riley, { entityId: e, period, expectedTotal: depreciationPreview(s, e, period).total });
 
   for (const e of s.entities) closePeriod(s, riley, e.id, '2026-10');
   return s;

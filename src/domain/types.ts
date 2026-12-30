@@ -18,7 +18,7 @@ export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expens
 export type AccountRole =
   | 'cash' | 'restricted_cash' | 'ar' | 'ic_receivable' | 'land' | 'cip' | 'building' | 'accum_dep' | 'investment'
   | 'ap' | 'retainage' | 'unapplied_cash' | 'deposits' | 'ic_payable' | 'debt' | 'capital' | 'distributions'
-  | 'rental_revenue' | 'other_revenue' | 'opex' | 'interest' | 'depreciation' | 'ga';
+  | 'rental_revenue' | 'other_revenue' | 'opex' | 'interest' | 'depreciation' | 'ga' | 'inventory' | 'disposal';
 export interface Account {
   id: ID; entityId: ID; number: string; name: string; type: AccountType; role?: AccountRole; active: boolean;
 }
@@ -30,7 +30,8 @@ export interface JournalLine {
   counterpartyEntityId?: ID;
 }
 export type JournalSource =
-  | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw';
+  | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   kind: 'standard' | 'adjusting' | 'reversing' | 'opening';
@@ -87,6 +88,8 @@ export interface Project {
   id: ID; entityId: ID; name: string; location: string; propertyType: string; acres: number; sf: number;
   managerUserId: ID; startDate: ISODate; targetCompletion: ISODate; lender?: string; loanId?: ID;
   status: 'planning' | 'active' | 'complete';
+  /** Set when the project's cost is first moved out of Construction in Progress. Interest is expensed from this date. */
+  placedInServiceDate?: ISODate; disposition?: 'operating' | 'held_for_sale';
 }
 export type CostCategory = 'land' | 'soft' | 'hard' | 'financing' | 'contingency';
 export interface CostCode { id: ID; code: string; name: string; category: CostCategory }
@@ -129,6 +132,32 @@ export interface Draw {
   lenderApprovedDate?: ISODate; lenderApprovedBy?: ID; fundedDate?: ISODate; fundedBy?: ID; jeId?: ID;
 }
 
+export interface InterestSegment { fromDate: ISODate; toDate: ISODate; days: number; balance: Cents; interest: Cents; capitalized: boolean }
+/** One month of interest on a construction loan, as reviewed and posted by a person. */
+export interface InterestAccrual {
+  id: ID; loanId: ID; entityId: ID; projectId?: ID; period: string; rateBps: number; days: number;
+  amount: Cents; /** added to Construction in Progress */ capitalized: Cents; /** charged to interest expense (after the project is in service) */ expensed: Cents;
+  /** reserve = added to the loan balance; cash = paid from the operating account */ paidFrom: 'reserve' | 'cash';
+  segments: InterestSegment[];
+  jeId: ID; postedBy: ID; postedAt: string;
+}
+export type AssetCategory = 'land' | 'structure' | 'roof' | 'systems' | 'site' | 'tenant_improvements' | 'other';
+export interface TransferComponent { name: string; category: AssetCategory; amount: Cents; /** 0 for land */ usefulLifeMonths: number }
+/** Moving a project's cost out of Construction in Progress: proposed by one person, approved by a controller. */
+export interface ServiceTransfer {
+  id: ID; projectId: ID; entityId: ID; date: ISODate; disposition: 'operating' | 'held_for_sale';
+  status: 'pending' | 'approved' | 'rejected'; components: TransferComponent[]; total: Cents; note: string;
+  proposedBy: ID; decidedBy?: ID; decidedAt?: string; jeId?: ID;
+}
+export interface FixedAsset {
+  id: ID; entityId: ID; projectId?: ID; propertyId?: ID; transferId?: ID; name: string; category: AssetCategory; accountNumber: string;
+  cost: Cents; inServiceDate: ISODate; /** 0 = not depreciated (land) */ usefulLifeMonths: number;
+  /** Depreciation already taken before this register started tracking the asset, through `openingAsOf` (YYYY-MM). */
+  openingAccumulated: Cents; openingAsOf: string;
+  status: 'active' | 'disposed'; disposedDate?: ISODate; proceeds?: Cents; gainLoss?: Cents; disposalJeId?: ID;
+}
+export interface DepreciationRun { id: ID; entityId: ID; period: string; total: Cents; lines: { assetId: ID; amount: Cents }[]; jeId: ID; postedBy: ID; postedAt: string }
+
 export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
@@ -155,6 +184,7 @@ export interface State {
   projects: Project[]; costCodes: CostCode[]; budgetLines: BudgetLine[]; contracts: Contract[]; changeOrders: ChangeOrder[];
   loans: Loan[]; properties: Property[];
   retainageReleases: RetainageRelease[]; lienWaivers: LienWaiver[]; draws: Draw[];
+  interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

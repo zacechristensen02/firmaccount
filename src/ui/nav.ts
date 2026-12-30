@@ -16,8 +16,8 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { id: 'ar', label: 'Accounts Receivable', status: 'live', note: 'Customers, invoices, receipts with application, unapplied cash, aging, collection drafts. Recurring invoices and late fees are planned.' },
     { id: 'banking', label: 'Banking', status: 'simulated', note: 'Accounts, transactions, CSV import and a clearly labeled simulated bank feed. No live bank connection.' },
     { id: 'reconciliation', label: 'Reconciliation', status: 'live', note: 'Suggested matches with confidence and reasons; accept, reject, or categorize bank-only items.' },
-    { id: 'fixed-assets', label: 'Fixed Assets', status: 'planned', note: 'Phase 3: asset register, componentization, depreciation schedules.' },
-    { id: 'close', label: 'Month-End Close', status: 'partial', note: 'Period locking and control-account tie-out checks. Close checklist and accrual suggestions are planned.' },
+    { id: 'fixed-assets', label: 'Fixed Assets', status: 'live', note: 'Asset register by entity tied to the ledger, straight-line monthly depreciation run (previewed, posted by a person, once per month per entity), disposals with gain or loss. Book depreciation only; tax depreciation and cost segregation are out of scope. Not reviewed by a CPA.' },
+    { id: 'close', label: 'Month-End Close', status: 'partial', note: 'Period locking and control-account tie-out checks, now including the fixed asset register. Year-end close, recurring entries, a close checklist and accrual suggestions are planned.' },
   ] },
   { group: 'Development', items: [
     { id: 'projects', label: 'Projects', status: 'live', note: 'Create projects and see cost-to-complete rollups.' },
@@ -28,6 +28,8 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     { id: 'change-orders', label: 'Change Orders', status: 'live', note: 'Pending → approved/rejected with role-restricted approval.' },
     { id: 'draws', label: 'Construction Draws', status: 'live', note: 'Draw requests from approved invoices, loan and equity split, availability limits, submit → lender approval → funding (posts to the ledger), five-part draw package with CSV copy. Lender templates, PDF/Excel export and attached documents are planned.' },
     { id: 'retainage', label: 'Retainage', status: 'live', note: 'Withheld, released and held retainage by contract; full or partial release with approval, creating a payable; lien waiver status tracking with acknowledged warnings. Waiver documents are not stored.' },
+    { id: 'cap-interest', label: 'Capitalized Interest', status: 'live', note: 'Monthly construction loan interest from the daily ledger balance (actual/360), shown with its working; capitalized to the project while under construction and expensed from the placed-in-service date; paid from the interest reserve or cash; posted by a person. Rate changes within a month are entered by hand. Not reviewed by a CPA.' },
+    { id: 'in-service', label: 'Place in Service', status: 'live', note: 'Moves a project out of Construction in Progress into land and building components with useful lives, or into inventory held for sale; suggested split from cost codes; must equal the balance exactly; controller approval. Sale of inventory (cost of sales) is planned.' },
     { id: 'forecasting', label: 'Project Forecasting', status: 'live', note: 'Calculated versus overridden cost-to-complete by cost code, with reasons; overrides flow into the budget, dashboard and assistant. Monthly cash-flow curves are planned.' },
   ] },
   { group: 'Properties', items: [
