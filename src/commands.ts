@@ -6,7 +6,7 @@ import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
-import { addChangeOrder, createContract, createProject, decideChangeOrder, reviseBudget, setBudget } from './domain/projects';
+import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
 import { createDraw, fundDraw, lenderApproveDraw, submitDraw, updateDraw, voidDraw } from './domain/draws';
 import { approveRelease, rejectRelease, requestRelease } from './domain/retainage';
 import { DomainError, type State, type User } from './domain/types';
@@ -83,6 +83,8 @@ export const COMMANDS: Record<string, Command> = {
   'draw.lenderApprove': { shape: { drawId: 's', date: 's' }, run: (s, a, i) => lenderApproveDraw(s, a, i as any) },
   'draw.fund': { shape: { drawId: 's', date: 's' }, run: (s, a, i) => fundDraw(s, a, i as any) },
   'draw.void': { shape: { drawId: 's', reason: 's' }, run: (s, a, i) => voidDraw(s, a, i as any) },
+  'forecast.override': { shape: { projectId: 's', costCodeId: 's', toComplete: 'i', reason: 's' }, run: (s, a, i) => overrideForecast(s, a, i as any) },
+  'forecast.clear': { shape: { projectId: 's', costCodeId: 's' }, run: (s, a, i) => clearForecastOverride(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

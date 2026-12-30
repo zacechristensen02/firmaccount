@@ -93,6 +93,8 @@ export interface CostCode { id: ID; code: string; name: string; category: CostCa
 export interface BudgetLine {
   id: ID; projectId: ID; costCodeId: ID; original: Cents;
   revisions: { id: ID; amount: Cents; date: ISODate; memo: string; approvedBy: ID }[];
+  /** A person's estimate of cost still to come, replacing the calculated figure. All four fields are set together or not at all. */
+  forecastToComplete?: Cents; forecastReason?: string; forecastBy?: ID; forecastAt?: string;
 }
 export interface Contract {
   id: ID; projectId: ID; entityId: ID; vendorId: ID; number: string; title: string;

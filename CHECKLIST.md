@@ -23,7 +23,7 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 98 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 109 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, and 24 server
 and database tests (below).
@@ -51,10 +51,10 @@ policies must be re-checked on a real project before any real data is entered.
 | 1. Retainage release | **Done.** By contract; all, half, a percentage or an amount; partial releases; controller or executive approval by someone other than the requester; never more than is held, counting requests awaiting approval. Approval posts Dr Retainage Payable / Cr Accounts Payable as a payable that ages and is paid through the normal flow. |
 | 2. Lien waivers | **Done as status tracking.** Conditional / unconditional, progress / final, per pay application and per contract. A missing waiver warns on payment, retainage release and draw submission; the approver ticks an acknowledgement, which is stored and written to the audit log. No documents are stored. |
 | 3. Construction draws | **Done.** Draw belongs to a project and its construction loan; eligible invoices only (approved, on the project, not in another draw) with the reason shown when excluded; loan / equity split; cannot exceed availability (checked at create, edit, submit and funding; open draws reserve availability); draft → submitted → lender approved → funded; funding posts Dr Cash / Cr Construction Loan Payable; five-view draw package with CSV copy. Demo draws now run through this workflow, not manual journal entries. |
-| 4. AI Construction Draw Agent | **Not started.** Eligibility reasons and missing-waiver lists already exist as plain calculations; the agent wrapper, explanations and logging are not built. |
-| 5. Forecast overrides | **Not started.** Project Forecasting is still "partial". |
+| 4. AI Construction Draw Agent | **Done (rules engine, not an LLM).** Suggests which invoices to include with a reason for each, explains every exclusion, proposes the loan request, and lowers its confidence when waivers are missing. A review tab on each draw lists missing waivers and ten kinds of mismatch with the project records (amount changed, over budget, overbilled schedule of values, pending change orders, dating, vendor insurance and W-9, equity position, earlier draws not paid through). Read-only by construction: it exposes two functions and no command. What it suggested and whether the person kept it is logged. |
+| 5. Forecast overrides | **Done.** Project manager, controller or executive can replace the calculated cost to complete on a cost code, with a required reason. Calculated and overridden figures are shown side by side; only forecast and variance change. Flows into the budget, dashboard and assistant. Clearable. Not seeded in the demo data — add one to see it. |
 
-Works in both demo mode and database mode (11 new commands, migration 0005). Tested: release math and limits, draw
+Works in both demo mode and database mode (13 new commands, migrations 0005 and 0006). Tested: release math and limits, draw
 eligibility, availability limits, funding posts a balanced entry, an invoice cannot be in two draws (engine and database),
 and every sub-ledger tie-out still equals the ledger after each workflow.
 
@@ -65,6 +65,10 @@ Limits of what was built:
 - A lien waiver requirement applies to general-contractor and subcontract pay applications only; the rule is not configurable yet.
 - A funded draw cannot be reversed in the app. A construction loan can only be attached to a project in the demo data.
 - Budget "Paid" by cost code excludes released retainage payments (they carry no cost code).
+- A forecast override is a fixed number: it does not move when new invoices or change orders arrive, so it can go stale.
+- The draw agent's checks are fixed rules; it does not read documents and does not know lender-specific requirements.
+- Fixed while building this: removing a bank match (or any cleared field) was not being saved as removed in database mode.
+  Demo mode was unaffected.
 - Demo data saved in a browser before Phase 2 is kept, but has no draw records; its loan draws remain journal entries
   and the draw screen says so. "Reset demo data" loads the new demo.
 
@@ -112,7 +116,7 @@ Limits of what was built:
 
 ## Planned (not started)
 
-Phase 2 remainder: AI draw agent, forecast overrides, lender draw templates, purchase-order matching.
+Phase 2 remainder: lender draw templates, purchase-order matching, monthly forecast cash-flow curves.
 Phase 3: fixed assets and depreciation, capitalized interest, CIP transfers, recurring entries, statement of cash flows,
 year-end close, cash-basis reporting.
 Phase 4: leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,

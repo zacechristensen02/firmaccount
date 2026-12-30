@@ -1,12 +1,14 @@
 // Phase 2 screens: retainage release, lien waivers, construction draws.
 import { useMemo, useState } from 'react';
+import { rulesProvider } from '../../ai/provider';
 import { openBalance } from '../../domain/ap';
+import { budgetReport } from '../../domain/projects';
 import { drawPackage, drawTieOut, eligibility, loanPosition, type DrawPackage } from '../../domain/draws';
 import { fmt, toCents } from '../../domain/money';
 import { releaseBlocker, retainagePosition } from '../../domain/retainage';
 import type { Draw, ID } from '../../domain/types';
 import { billWaiverCheck, releaseWaiverCheck } from '../../domain/waivers';
-import { Badge, Card, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs, toCsv } from '../components';
+import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status, Table, Tabs, toCsv } from '../components';
 import { useCtx } from '../ctx';
 import { JeView } from './ledger';
 
@@ -189,12 +191,19 @@ function DrawForm({ projectId, drawId, onClose, onDone }: { projectId: ID; drawI
   const pos = loanPosition(s, project.loanId!, drawId);
   const total = rows.filter((e) => picked.has(e.bill.id)).reduce((a, e) => a + e.amount, 0);
   const auto = Math.max(0, Math.min(total, pos.available)), loanAmt = f.loan.trim() ? parse(f.loan) : auto;
+  const sug = useMemo(() => rulesProvider.suggestDraw(s, projectId, f.date, drawId), [s, projectId, f.date, drawId]);
+  const sugIds = sug.include.map((i) => i.billId), matches = sugIds.length === picked.size && sugIds.every((id) => picked.has(id));
   const toggle = (id: ID) => { const n = new Set(picked); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
   const save = () => {
     if (loanAmt === null) return toast('Enter a valid loan amount', 'error');
     const billIds = rows.filter((e) => picked.has(e.bill.id)).map((e) => e.bill.id);
     (existing ? run<{ id: string }>('draw.update', { drawId: existing.id, billIds, loanAmount: loanAmt, date: f.date, note: f.note }, 'Draw updated')
-      : run<{ id: string }>('draw.create', { projectId, date: f.date, billIds, loanAmount: f.loan.trim() ? loanAmt : undefined, note: f.note }, 'Draft draw created')).then((d) => { if (d) onDone(d.id); });
+      : run<{ id: string }>('draw.create', { projectId, date: f.date, billIds, loanAmount: f.loan.trim() ? loanAmt : undefined, note: f.note }, 'Draft draw created')).then((d) => {
+        if (!d) return;
+        // Record what the agent suggested and whether the person kept it. The agent itself wrote nothing.
+        if (sug.include.length) run('ai.log', { agent: 'Construction draw agent (rules-v1)', subject: d.id, confidence: sug.confidence, outcome: matches ? 'accepted' : 'modified', recommendation: `Include ${sug.include.length} invoices, ${fmt(sug.total)}; ${sug.exclude.length} excluded` });
+        onDone(d.id);
+      });
   };
   return (
     <Modal wide title={existing ? `Edit draw #${existing.number}` : `New draw — ${project.name}`} onClose={onClose} foot={<><span style={{ marginRight: 'auto' }}>Draw total <strong>{fmt(total)}</strong> · from loan <strong>{fmt(loanAmt ?? 0)}</strong> · from equity <strong className={(loanAmt ?? 0) > total ? 'neg' : ''}>{fmt(total - (loanAmt ?? 0))}</strong></span>
@@ -203,6 +212,13 @@ function DrawForm({ projectId, drawId, onClose, onDone }: { projectId: ID; drawI
         <Field label="Draw date"><input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label={`Requested from loan (blank = ${fmt(auto)})`}><input value={f.loan} onChange={(e) => setF({ ...f, loan: e.target.value })} placeholder={(auto / 100).toFixed(2)} inputMode="decimal" /></Field>
         <Field label="Note"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
+      </div>
+      <div className={`note ${sug.include.length ? 'info' : ''}`}>
+        <div className="row" style={{ justifyContent: 'space-between' }}><strong>Draw agent suggestion</strong><span className="row">{sug.include.length > 0 && <Confidence v={sug.confidence} />}<Badge>rules engine · no LLM</Badge></span></div>
+        <p style={{ margin: '6px 0' }}>{sug.include.length ? <>Include <strong>{sug.include.length}</strong> invoice{sug.include.length > 1 ? 's' : ''} totaling <strong>{fmt(sug.total)}</strong>; request <strong>{fmt(sug.suggestedLoanAmount)}</strong> from the loan.</> : 'No invoices are eligible for a draw right now.'} {matches && sug.include.length > 0 && <Badge tone="ok">matches your selection</Badge>}</p>
+        {sug.notes.length > 0 && <ul className="plain">{sug.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+        {sug.exclude.length > 0 && <details style={{ marginTop: 4 }}><summary className="link">Why {sug.exclude.length} invoice{sug.exclude.length > 1 ? 's were' : ' was'} left out</summary><ul className="plain">{sug.exclude.map((x) => <li key={x.billId}>{x.vendor} {x.invoiceNumber} ({fmt(x.amount)}): {x.why}</li>)}</ul></details>}
+        {sug.include.length > 0 && !matches && <div style={{ marginTop: 6 }}><button className="btn sm" onClick={() => { setPicked(new Set(sugIds)); setF({ ...f, loan: '' }); }}>Apply suggestion to the selection</button> <span className="small">Applying only ticks the boxes below. You still create, and someone authorized still submits.</span></div>}
       </div>
       <p className="muted small" style={{ margin: 0 }}>Loan availability: {fmt(pos.available)}{pos.reserved ? ` (after ${fmt(pos.reserved)} reserved by other open draws)` : ''}. Whatever the loan does not cover is funded with equity. Each invoice counts at its net payable amount — gross less retainage withheld.</p>
       <Table rows={rows} rowKey={(e) => e.bill.id} empty="No invoices are coded to this project." cols={[
@@ -231,17 +247,18 @@ function packageCsv(p: DrawPackage, vendorOf: (id: ID) => string): string {
 
 function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdit: () => void }) {
   const { s, me, run, go, asOf, toast } = useCtx();
-  const [tab, setTab] = useState<'summary' | 'bva' | 'sov' | 'invoices' | 'cos'>('summary');
+  const [tab, setTab] = useState<'summary' | 'bva' | 'sov' | 'invoices' | 'cos' | 'review'>('summary');
   const [ack, setAck] = useState(false); const [date, setDate] = useState(asOf); const [why, setWhy] = useState(''); const [je, setJe] = useState<ID | null>(null);
   const d = s.draws.find((x) => x.id === id);
   if (!d) return null;
   const p = drawPackage(s, id), name = (u?: ID) => s.users.find((x) => x.id === u)?.name ?? '';
+  const review = rulesProvider.reviewDraw(s, id, asOf);
   const can = (...roles: string[]) => me.roles.includes('admin') || roles.some((r) => me.roles.includes(r as never));
   const steps: Draw['status'][] = ['draft', 'submitted', 'lender_approved', 'funded'];
   return (
     <Modal wide title={<>Draw #{d.number} · {p.project.name} <Badge tone={TONE[d.status]}>{STEP[d.status]}</Badge></>} onClose={onClose}>
       {d.status !== 'void' && <div className="row small">{steps.map((st, i) => <span key={st} className={steps.indexOf(d.status) >= i ? '' : 'faint'}>{i > 0 && '→ '}<strong>{STEP[st]}</strong>{st === 'submitted' && d.submittedBy ? ` (${name(d.submittedBy)})` : st === 'lender_approved' && d.lenderApprovedDate ? ` (${d.lenderApprovedDate})` : st === 'funded' && d.fundedDate ? ` (${d.fundedDate})` : ''}</span>)}</div>}
-      <div className="row"><Tabs value={tab} onChange={setTab} tabs={[['summary', 'Draw summary'], ['bva', 'Budget vs. actual'], ['sov', 'Schedule of values'], ['invoices', `Invoices and waivers (${p.invoices.length})`], ['cos', `Change orders (${p.changeOrders.length})`]]} />
+      <div className="row"><Tabs value={tab} onChange={setTab} tabs={[['summary', 'Draw summary'], ['bva', 'Budget vs. actual'], ['sov', 'Schedule of values'], ['invoices', `Invoices and waivers (${p.invoices.length})`], ['cos', `Change orders (${p.changeOrders.length})`], ['review', `Agent review (${review.findings.length})`]]} />
         <button className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => navigator.clipboard.writeText(packageCsv(p, (v) => s.vendors.find((x) => x.id === v)?.name ?? '')).then(() => toast('Whole draw package copied as CSV — paste into Excel or Sheets'), () => toast('Clipboard is not available in this view', 'error'))}>Copy package as CSV</button></div>
       {tab === 'summary' && <div className="grid g2">
         <div><h3>This draw</h3><table><tbody>
@@ -265,6 +282,12 @@ function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdi
       {tab === 'invoices' && <Table rows={p.invoices} onRow={(i) => { onClose(); go('ap-inbox', { bill: i.bill.id }); }} empty="This draw has no invoices." cols={[{ header: 'Vendor', cell: (i) => i.vendor }, { header: 'Invoice', cell: (i) => i.bill.invoiceNumber }, { header: 'Date', cell: (i) => i.bill.invoiceDate },
         { header: 'Gross', num: true, cell: (i) => fmt(i.gross) }, { header: 'Retainage', num: true, cell: (i) => (i.retainage ? fmt(-i.retainage) : '') }, { header: 'Net in draw', num: true, cell: (i) => fmt(i.net), foot: fmt(p.total) },
         { header: 'Paid?', cell: (i) => (i.open === 0 ? <Badge tone="ok">paid</Badge> : <span className="muted small">{fmt(i.open)} open</span>) }, { header: 'Lien waiver', cell: (i) => <Badge tone={i.waiver === 'Received' ? 'ok' : i.waiver === 'Not required' ? undefined : 'warn'}>{i.waiver}</Badge> }]} />}
+      {tab === 'review' && <div className="grid" style={{ gap: 8 }}>
+        <div className="row"><Badge>rules engine · no LLM</Badge><span className="muted small">The agent compares this draw with the project's own records. It reports; it cannot submit, approve or fund anything.</span></div>
+        <Table rows={review.findings} empty="No mismatches found between this draw and the project records." onRow={(x) => { if (x.ref) { onClose(); go(x.ref.page, x.ref.params); } }} cols={[
+          { header: 'Severity', width: 90, cell: (x) => <Badge tone={x.severity === 'high' ? 'bad' : x.severity === 'medium' ? 'warn' : 'info'}>{x.severity}</Badge> }, { header: 'Check', width: 150, cell: (x) => x.kind }, { header: 'Finding', cell: (x) => x.text }]} />
+        <details><summary className="link">What was checked ({review.checked.length})</summary><ul className="plain muted">{review.checked.map((c) => <li key={c}>{c}</li>)}</ul></details>
+      </div>}
       {tab === 'cos' && <Table rows={p.changeOrders} empty="No change orders on this project." cols={[{ header: 'Number', cell: (c) => c.number }, { header: 'Contract', cell: (c) => <span className="mono">{c.contractNumber}</span> }, { header: 'Description', cell: (c) => c.description }, { header: 'Status', cell: (c) => <Status s={c.status} /> }, { header: 'Amount', num: true, cell: (c) => <Money v={c.amount} /> }]} />}
       <p className="muted small" style={{ margin: 0 }}>Supporting documents and lender-specific templates are not part of this build: there is no document storage, so the package is these five views plus the CSV copy. PDF and Excel export are not built.</p>
       <div className="card pad" style={{ background: 'var(--surface-2)' }}>
@@ -284,5 +307,47 @@ function DrawModal({ id, onClose, onEdit }: { id: ID; onClose: () => void; onEdi
       </div>
       {je && <JeView id={je} onClose={() => setJe(null)} />}
     </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ Project forecasting (overrides)
+export function Forecasting() {
+  const { s, scope, params, run, toast } = useCtx();
+  const projects = s.projects.filter((p) => scope.includes(p.entityId));
+  const [pid, setPid] = useState<ID>((params.project as ID) ?? projects[0]?.id ?? '');
+  const [edit, setEdit] = useState<ID | null>(null); const [f, setF] = useState({ amount: '', reason: '' });
+  const project = projects.find((p) => p.id === pid) ?? projects[0];
+  if (!project) return <div><PageHead title="Project Forecasting" /><p className="muted">No projects in this scope.</p></div>;
+  const r = budgetReport(s, project.id), t = r.totals;
+  const name = (u?: ID) => s.users.find((x) => x.id === u)?.name ?? '';
+  const save = (costCodeId: ID) => { const toComplete = parse(f.amount); if (toComplete === null) return toast('Enter a valid amount', 'error');
+    run('forecast.override', { projectId: project.id, costCodeId, toComplete, reason: f.reason }, 'Forecast override saved').then((x) => { if (x !== undefined) { setEdit(null); setF({ amount: '', reason: '' }); } }); };
+  return (
+    <div className="grid">
+      <PageHead title="Project Forecasting" sub={<>{project.name}. The system calculates cost still to come from commitments and unspent budget. A project manager can replace that figure for a cost code with their own estimate and a reason; both are shown, and only the forecast and variance change — never the budget, commitments or ledger.</>}>
+        <select value={project.id} onChange={(e) => { setPid(e.target.value); setEdit(null); }} aria-label="Project">{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <CopyCsv toast={toast} header={['Cost code', 'Description', 'Revised budget', 'Actual', 'Calculated to complete', 'Override to complete', 'Calculated forecast', 'Forecast used', 'Variance (calculated)', 'Variance (used)', 'Reason', 'By']}
+          rows={r.rows.map((x) => [x.costCode.code, x.costCode.name, x.revisedBudget / 100, x.actual / 100, x.calcToComplete / 100, x.overridden ? x.toComplete / 100 : '', x.calcForecast / 100, x.forecastAtCompletion / 100, (x.revisedBudget - x.calcForecast) / 100, x.variance / 100, x.overrideReason ?? '', name(x.overrideBy)])} />
+      </PageHead>
+      <div className="kpis">{[['Revised budget', t.revisedBudget, false], ['Forecast — calculated', t.calcForecast, false], ['Forecast — with overrides', t.forecastAtCompletion, false], ['Effect of overrides', t.forecastAtCompletion - t.calcForecast, false], ['Variance — calculated', t.revisedBudget - t.calcForecast, true], ['Variance — with overrides', t.variance, true]].map(([l, v, c]) =>
+        <div className="kpi" key={l as string} style={{ cursor: 'default' }}><div className="label">{l}</div><div className="value" style={{ fontSize: 17 }}><Money v={v as number} cents={false} color={c as boolean} /></div></div>)}</div>
+      <Card>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Cost code</th><th className="num">Revised budget</th><th className="num">Actual</th><th className="num" title="Remaining commitments + uncommitted budget">To complete — calculated</th><th className="num">To complete — override</th><th className="num">Forecast — calculated</th><th className="num">Forecast — used</th><th className="num">Variance — used</th><th>Reason</th><th /></tr></thead>
+          <tbody>{r.rows.length === 0 && <tr><td colSpan={10} className="muted">No budget lines on this project yet.</td></tr>}
+            {r.rows.map((x) => <tr key={x.costCode.id} className={x.overridden ? 'subtotal' : ''}>
+              <td className="nowrap"><span className="mono">{x.costCode.code}</span> {x.costCode.name}</td><td className="num"><M v={x.revisedBudget} /></td><td className="num"><M v={x.actual} /></td>
+              <td className="num"><span className={x.overridden ? 'faint' : ''}><M v={x.calcToComplete} /></span></td>
+              <td className="num">{edit === x.costCode.id ? <input className="num" autoFocus style={{ width: 120 }} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder={(x.calcToComplete / 100).toFixed(2)} inputMode="decimal" aria-label="Override to complete" /> : x.overridden ? <strong><M v={x.toComplete} /></strong> : <span className="faint">—</span>}</td>
+              <td className="num"><span className={x.overridden ? 'faint' : ''}><M v={x.calcForecast} /></span></td><td className="num"><strong><M v={x.forecastAtCompletion} /></strong></td><td className="num"><Money v={x.variance} cents={false} color /></td>
+              <td>{edit === x.costCode.id ? <input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="Why the calculated figure is wrong" style={{ width: '100%', minWidth: 180 }} aria-label="Reason" /> : x.overridden ? <span className="small">{x.overrideReason}<span className="muted"> — {name(x.overrideBy)}, {x.overrideAt?.slice(0, 10)}</span></span> : ''}</td>
+              <td className="nowrap">{edit === x.costCode.id ? <><button className="btn sm primary" onClick={() => save(x.costCode.id)}>Save</button> <button className="btn sm" onClick={() => setEdit(null)}>Cancel</button></>
+                : <><button className="btn sm" onClick={() => { setEdit(x.costCode.id); setF({ amount: x.overridden ? (x.toComplete / 100).toFixed(2) : '', reason: x.overrideReason ?? '' }); }}>{x.overridden ? 'Change' : 'Override'}</button>{x.overridden && <> <button className="btn sm" onClick={() => run('forecast.clear', { projectId: project.id, costCodeId: x.costCode.id }, 'Returned to the calculated forecast')}>Clear</button></>}</>}</td>
+            </tr>)}</tbody>
+          {r.rows.length > 0 && <tfoot><tr><td>Total</td><td className="num"><M v={t.revisedBudget} /></td><td className="num"><M v={t.actual} /></td><td className="num"><M v={t.calcToComplete} /></td><td className="num">{t.overridden ? <M v={t.toComplete} /> : '—'}</td><td className="num"><M v={t.calcForecast} /></td><td className="num"><M v={t.forecastAtCompletion} /></td><td className="num"><Money v={t.variance} cents={false} color /></td><td colSpan={2} /></tr></tfoot>}
+        </table></div>
+        <p className="muted small" style={{ padding: '0 14px 10px' }}>Overrides need the project manager, controller or executive role and are written to the audit log. An override stays until it is changed or cleared — it does not move when new invoices or change orders arrive, so review overridden lines when the picture changes. Forecast cash-flow curves by month are not built.</p>
+      </Card>
+    </div>
   );
 }

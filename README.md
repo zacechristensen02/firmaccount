@@ -2,7 +2,7 @@
 
 AI-native accounting and financial operations for commercial real estate developers. **Phase 1 build** — a working
 financial-operations MVP on a real double-entry engine, with the development (job-cost) workflow connected end to end.
-**Phase 2 (in progress)** adds retainage release, lien waiver tracking and construction draws.
+**Phase 2** adds retainage release, lien waiver tracking, construction draws, a draw review agent and forecast overrides.
 
 > All demo data is fictional. Payments and bank feeds are simulated. This is not production-ready and makes no
 > compliance claims. See [CHECKLIST.md](CHECKLIST.md) for exactly what is complete, partial, simulated and planned.
@@ -17,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 98 tests: accounting engine (42), Phase 2 (24), server and database (24), database mode in the browser (8)
+npm test           # 109 tests: accounting engine (42), Phase 2 (35), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -49,6 +49,10 @@ Phase 2, using the demo data on Payson Flex Industrial:
     a warning you must tick to proceed.
 12. **Development → Construction Draws** — open draft draw #4, review the five package views, acknowledge the missing
     waiver, submit (controller or executive), record lender approval, then record funding. Funding posts the loan advance.
+    The **Agent review** tab lists mismatches between the draw and the project records; **New draw** shows the agent's
+    suggested invoices and why others were left out.
+13. **Development → Project Forecasting** — override the cost to complete on a cost code with a reason and see the
+    calculated and overridden forecasts side by side. Clear it to return to the calculation.
 
 Demo users: Avery (AP), Morgan (project manager), Riley (controller), Jordan (executive), Taylor (property accountant,
 restricted to three entities), Sam (administrator).
@@ -88,7 +92,8 @@ hosted Supabase project yet.**
   **Written but never run**: it needs a Supabase project.
 - `db/migrations/0004_snapshot.sql` — `app_snapshot()`: one call that returns every row the signed-in person may read.
 - `db/migrations/0005_phase2_draws_retainage_waivers.sql` — Phase 2 tables and rules, and the snapshot updated to include them.
-- `src/commands.ts` — the closed list of 46 operations (shared by the browser demo and the server).
+- `src/commands.ts` — the closed list of 48 operations (shared by the browser demo and the server).
+- `db/migrations/0006_forecast_overrides.sql` — forecast override columns on budget lines.
 - `src/data/` — `AppStore`, the single interface every screen uses. `LocalAppStore` runs commands in the browser (demo);
   `RemoteAppStore` sends them to the server and reloads the snapshot. `supabase.ts` is the Supabase glue and
   `src/ui/RemoteGate.tsx` the sign-in screen (email + password, authenticator code if enrolled) — **both written but
@@ -117,7 +122,7 @@ rule, rollback, and the database constraints with the application bypassed.
 ```bash
 npm i -g supabase
 supabase link --project-ref <ref>
-supabase db push                                  # applies db/migrations 0001–0005 in order (copy them to supabase/migrations first)
+supabase db push                                  # applies db/migrations 0001–0006 in order (copy them to supabase/migrations first)
 npm run build:function                            # bundles the engine into supabase/functions/command/engine.js
 supabase functions deploy command
 supabase secrets set APP_ORIGIN=https://<your-app-host>
@@ -148,13 +153,13 @@ src/domain/   accounting engine and business rules (no UI, no framework)
   metrics.ts    dashboard figures, tie-outs   admin.ts     entities, users, approval tiers
   core.ts       ids, authorization, audit     store.ts     atomic transactions, persistence adapters
   seed.ts       fictional company, built by running transactions through the engine
-src/ai/       recommendation + Q&A engines behind a provider interface (rules engine today)
+src/ai/       invoice coding, Q&A and draw review engines behind a provider interface (rules engine today)
 src/ui/       React application (pages/, components.tsx, nav.ts drives navigation and the checklist)
-src/commands.ts  the 46 named operations
+src/commands.ts  the 48 named operations
 src/data/     AppStore (demo + database implementations), row mapping, Supabase glue
 server/       transactional executor and persistence (framework-free; tested on PGlite)
 supabase/     Edge Function wrapper (not yet deployed)
 db/migrations Postgres schema and row-level security
-tests/        engine.test.ts (42), phase2.test.ts (24), server.test.ts (24), remote.test.ts (8)
+tests/        engine.test.ts (42), phase2.test.ts (35), server.test.ts (24), remote.test.ts (8)
 docs/         ARCHITECTURE.md
 ```

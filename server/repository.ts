@@ -43,7 +43,11 @@ export async function persistChanges(tx: Tx, orgId: string, before: State, after
       const was = splitRow(c, prev, before);
       if (JSON.stringify(was) === JSON.stringify(now)) continue;
       if (c.frozen) throw new Error(`Refusing to modify immutable ${c.table} row ${o[idF]}`);
-      if (JSON.stringify(was.row) !== JSON.stringify(now.row)) { await update(tx, c.table, orgId, idCol, o[idF], now.row); sum.updated++; }
+      if (JSON.stringify(was.row) !== JSON.stringify(now.row)) {
+        // A field that was set and is now absent (a cleared match, a removed override) must become NULL, not be left as it was.
+        const cleared = Object.fromEntries(Object.keys(was.row).filter((k) => !(k in now.row)).map((k) => [k, null]));
+        await update(tx, c.table, orgId, idCol, o[idF], { ...now.row, ...cleared }); sum.updated++;
+      }
       for (const ch of c.children ?? []) {
         const a = was.kids[ch.field], b = now.kids[ch.field];
         if (JSON.stringify(a) === JSON.stringify(b)) continue;

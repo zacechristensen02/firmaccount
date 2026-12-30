@@ -9,7 +9,7 @@ import { Assistant } from './pages/assistant';
 import { Banking, Reconciliation } from './pages/banking';
 import { Dashboard } from './pages/dashboard';
 import { Budgets, ChangeOrders, Contracts, JobCosting, Projects } from './pages/development';
-import { Draws, Retainage } from './pages/phase2';
+import { Draws, Forecasting, Retainage } from './pages/phase2';
 import { ChartOfAccounts, GeneralLedger, JournalEntries, MonthEndClose } from './pages/ledger';
 import { Notifications, Tasks } from './pages/overview';
 import { Payables } from './pages/payables';
@@ -21,7 +21,7 @@ const PAGES: Record<string, () => ReactNode> = {
   dashboard: () => <Dashboard />, tasks: () => <Tasks />, notifications: () => <Notifications />, assistant: () => <Assistant />,
   gl: () => <GeneralLedger />, coa: () => <ChartOfAccounts />, journal: () => <JournalEntries />, 'ap-inbox': () => <Payables />, ar: () => <Receivables />,
   banking: () => <Banking />, reconciliation: () => <Reconciliation />, close: () => <MonthEndClose />,
-  projects: () => <Projects />, budgets: () => <Budgets />, bva: () => <Budgets />, forecasting: () => <Budgets />, 'job-costing': () => <JobCosting />,
+  projects: () => <Projects />, budgets: () => <Budgets />, bva: () => <Budgets />, forecasting: () => <Forecasting />, 'job-costing': () => <JobCosting />,
   contracts: () => <Contracts />, 'purchase-orders': () => <Contracts only="po" />, 'change-orders': () => <ChangeOrders />, retainage: () => <Retainage />, draws: () => <Draws />,
   portfolio: () => <Portfolio />, tenants: () => <RentRoll />, 'rent-roll': () => <RentRoll />, debt: () => <Debt />,
   statements: () => <Statements />, consolidated: () => <Statements consolidated />,

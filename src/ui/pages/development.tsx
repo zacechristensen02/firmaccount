@@ -57,7 +57,7 @@ export function Budgets() {
     ['Original budget', (x) => x.originalBudget, ''], ['Budget revisions', (x) => x.revisions, 'Approved revisions'], ['Revised budget', (x) => x.revisedBudget, 'Original + revisions'],
     ['Original commitments', (x) => x.originalCommitments, 'Executed contract values'], ['Approved COs', (x) => x.approvedCOs, 'Approved change orders'], ['Revised commitments', (x) => x.revisedCommitments, 'Contracts + approved change orders'],
     ['Actual costs', (x) => x.actual, 'Incurred, from the general ledger'], ['Remaining commitments', (x) => x.remainingCommitments, 'Revised commitments − billed against contracts'], ['Uncommitted forecast', (x) => x.uncommittedForecast, 'Budget not yet committed or spent outside contracts'],
-    ['Forecast at completion', (x) => x.forecastAtCompletion, 'Actual + remaining commitments + uncommitted forecast'], ['Projected variance', (x) => x.variance, 'Revised budget − forecast; negative = over budget'],
+    ['Forecast at completion', (x) => x.forecastAtCompletion, 'Actual + remaining commitments + uncommitted forecast, unless a project manager has overridden the cost to complete (see Project Forecasting)'], ['Projected variance', (x) => x.variance, 'Revised budget − forecast; negative = over budget'],
   ];
   const save = () => { let amount = 0; try { amount = toCents(b.amount); } catch { return toast('Enter a valid amount', 'error'); }
     if (b.mode === 'original') run('budget.set', { projectId: pid, costCodeId: b.costCodeId, original: amount }, 'Budget line saved'); else run('budget.revise', { projectId: pid, costCodeId: b.costCodeId, amount, date: asOf, memo: b.memo || 'Budget revision' }, 'Budget revision approved'); };
@@ -75,7 +75,7 @@ export function Budgets() {
           <thead><tr><th>Cost code</th><th>Description</th>{cols.map((c) => <th key={c[0]} className="num" title={c[2]}>{c[0]}</th>)}<th className="num">% complete</th></tr></thead>
           <tbody>{r.rows.length === 0 && <tr><td colSpan={14} className="muted">No budget lines yet. Add the first one below.</td></tr>}
             {r.rows.map((x) => <tr key={x.costCode.id} className="click" onClick={() => setDrill(x.costCode.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setDrill(x.costCode.id); }}>
-              <td className="mono">{x.costCode.code}</td><td className="nowrap">{x.costCode.name}{x.pendingCOs !== 0 && <> <Badge tone="warn">CO pending</Badge></>}</td>
+              <td className="mono">{x.costCode.code}</td><td className="nowrap">{x.costCode.name}{x.pendingCOs !== 0 && <> <Badge tone="warn">CO pending</Badge></>}{x.overridden && <> <Badge tone="info">forecast overridden</Badge></>}</td>
               {cols.map((c) => <td key={c[0]} className="num">{c[0] === 'Projected variance' ? <Money v={c[1](x)} cents={false} color /> : c[1](x) === 0 ? <span className="faint">—</span> : <M v={c[1](x)} />}</td>)}
               <td className="num">{(x.pctComplete * 100).toFixed(0)}%</td></tr>)}</tbody>
           {r.rows.length > 0 && <tfoot><tr><td colSpan={2}>Total</td>{cols.map((c) => <td key={c[0]} className="num">{c[0] === 'Projected variance' ? <Money v={c[1](t)} cents={false} color /> : <M v={c[1](t)} />}</td>)}<td className="num">{(t.pctComplete * 100).toFixed(0)}%</td></tr></tfoot>}

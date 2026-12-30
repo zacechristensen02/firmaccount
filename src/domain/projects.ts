@@ -68,6 +68,32 @@ export function decideChangeOrder(s: State, actor: User, coId: ID, decision: 'ap
   return co;
 }
 
+/**
+ * Replaces the calculated cost-to-complete for one cost code with a person's estimate. The calculated figure is kept and
+ * shown beside it; the override changes the forecast and variance only — never the budget, commitments or the ledger.
+ */
+export function overrideForecast(s: State, actor: User, input: { projectId: ID; costCodeId: ID; toComplete: Cents; reason: string }): BudgetLine {
+  const p = must(s.projects.find((x) => x.id === input.projectId), 'Project');
+  assertAccess(actor, p.entityId); assertRole(actor, 'override project forecasts', 'pm', 'controller', 'executive');
+  must(s.costCodes.find((c) => c.id === input.costCodeId), 'Cost code');
+  if (!Number.isSafeInteger(input.toComplete) || input.toComplete < 0) fail('bad_amount', 'Forecast to complete must be zero or more');
+  if (!input.reason.trim()) fail('reason_required', 'A reason is required to override a forecast');
+  let line = s.budgetLines.find((b) => b.projectId === input.projectId && b.costCodeId === input.costCodeId);
+  if (!line) s.budgetLines.push((line = { id: nextId(s, 'BL'), projectId: input.projectId, costCodeId: input.costCodeId, original: 0, revisions: [] }));
+  line.forecastToComplete = input.toComplete; line.forecastReason = input.reason.trim(); line.forecastBy = actor.id; line.forecastAt = new Date().toISOString();
+  audit(s, actor.id, 'forecast.override', `${input.projectId} ${input.costCodeId} to-complete set to ${input.toComplete / 100} — ${line.forecastReason}`, { entityId: p.entityId, ref: line.id });
+  return line;
+}
+export function clearForecastOverride(s: State, actor: User, input: { projectId: ID; costCodeId: ID }): BudgetLine {
+  const p = must(s.projects.find((x) => x.id === input.projectId), 'Project');
+  assertAccess(actor, p.entityId); assertRole(actor, 'override project forecasts', 'pm', 'controller', 'executive');
+  const line = must(s.budgetLines.find((b) => b.projectId === input.projectId && b.costCodeId === input.costCodeId), 'Budget line');
+  if (line.forecastToComplete === undefined) fail('no_override', 'There is no forecast override on this cost code');
+  delete line.forecastToComplete; delete line.forecastReason; delete line.forecastBy; delete line.forecastAt;
+  audit(s, actor.id, 'forecast.clear', `${input.projectId} ${input.costCodeId} returned to the calculated forecast`, { entityId: p.entityId, ref: line.id });
+  return line;
+}
+
 // ---------------------------------------------------------------- Calculations
 const posted = (b: Bill) => !!b.jeId;
 export interface ContractSummary {
@@ -102,7 +128,12 @@ export interface BudgetRow {
   originalCommitments: Cents; approvedCOs: Cents; pendingCOs: Cents; revisedCommitments: Cents;
   /** Incurred cost, read from the ledger (journal lines tagged with this project + cost code). */
   actual: Cents; paid: Cents; billedOnContracts: Cents;
-  remainingCommitments: Cents; uncommittedForecast: Cents; forecastAtCompletion: Cents; variance: Cents; pctComplete: number;
+  remainingCommitments: Cents; uncommittedForecast: Cents;
+  /** Cost still to come as calculated: remaining commitments + uncommitted forecast. */
+  calcToComplete: Cents; /** actual + calcToComplete */ calcForecast: Cents;
+  /** Cost still to come actually used: the override when one is set, otherwise the calculated figure. */
+  toComplete: Cents; overridden: boolean; overrideReason?: string; overrideBy?: ID; overrideAt?: string;
+  /** actual + toComplete */ forecastAtCompletion: Cents; variance: Cents; pctComplete: number;
 }
 export interface BudgetReport { project: Project; rows: BudgetRow[]; totals: Omit<BudgetRow, 'costCode'> }
 
@@ -117,7 +148,7 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
   const row = (ccId: ID) => {
     let r = acc.get(ccId);
     if (!r) acc.set(ccId, (r = { originalBudget: 0, revisions: 0, revisedBudget: 0, originalCommitments: 0, approvedCOs: 0, pendingCOs: 0,
-      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, forecastAtCompletion: 0, variance: 0, pctComplete: 0 }));
+      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, calcToComplete: 0, calcForecast: 0, toComplete: 0, overridden: false, forecastAtCompletion: 0, variance: 0, pctComplete: 0 }));
     return r;
   };
   for (const b of s.budgetLines.filter((x) => x.projectId === projectId)) {
@@ -149,16 +180,21 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
     r.remainingCommitments = Math.max(0, r.revisedCommitments - r.billedOnContracts);
     const nonContractActual = r.actual - r.billedOnContracts;
     r.uncommittedForecast = Math.max(0, r.revisedBudget - r.revisedCommitments - nonContractActual);
-    r.forecastAtCompletion = r.actual + r.remainingCommitments + r.uncommittedForecast;
+    r.calcToComplete = r.remainingCommitments + r.uncommittedForecast; r.calcForecast = r.actual + r.calcToComplete;
+    const bl = s.budgetLines.find((b) => b.projectId === projectId && b.costCodeId === ccId);
+    if (bl && bl.forecastToComplete !== undefined) { r.overridden = true; r.toComplete = bl.forecastToComplete; r.overrideReason = bl.forecastReason; r.overrideBy = bl.forecastBy; r.overrideAt = bl.forecastAt; }
+    else r.toComplete = r.calcToComplete;
+    r.forecastAtCompletion = r.actual + r.toComplete;
     r.variance = r.revisedBudget - r.forecastAtCompletion;
     r.pctComplete = r.forecastAtCompletion > 0 ? r.actual / r.forecastAtCompletion : 0;
     rows.push({ ...r, costCode: must(s.costCodes.find((c) => c.id === ccId), 'Cost code') });
   }
   rows.sort((a, b) => a.costCode.code.localeCompare(b.costCode.code));
   const keys = ['originalBudget', 'revisions', 'revisedBudget', 'originalCommitments', 'approvedCOs', 'pendingCOs', 'revisedCommitments', 'actual', 'paid',
-    'billedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'forecastAtCompletion', 'variance'] as const;
-  const totals = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + r[k], 0)])) as Omit<BudgetRow, 'costCode'>;
+    'billedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'calcToComplete', 'calcForecast', 'toComplete', 'forecastAtCompletion', 'variance'] as const;
+  const totals = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + r[k], 0)])) as unknown as Omit<BudgetRow, 'costCode'>;
   totals.pctComplete = totals.forecastAtCompletion > 0 ? totals.actual / totals.forecastAtCompletion : 0;
+  totals.overridden = rows.some((r) => r.overridden);
   return { project, rows, totals };
 }
 

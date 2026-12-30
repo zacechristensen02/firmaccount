@@ -2,6 +2,9 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ask } from '../src/ai/assistant';
+import { reviewDraw, suggestDraw } from '../src/ai/drawAgent';
+import * as drawAgent from '../src/ai/drawAgent';
 import { runCommand } from '../src/commands';
 import { apAging, openBalance, payBill } from '../src/domain/ap';
 import { user } from '../src/domain/core';
@@ -9,7 +12,7 @@ import { createDraw, drawPackage, drawTieOut, eligibility, fundDraw, lenderAppro
 import { balanceSheet, roleBalance } from '../src/domain/ledger';
 import { controlChecks, kpis } from '../src/domain/metrics';
 import { usd } from '../src/domain/money';
-import { budgetReport, contractSummary } from '../src/domain/projects';
+import { budgetReport, clearForecastOverride, contractSummary, overrideForecast } from '../src/domain/projects';
 import { approveRelease, rejectRelease, requestRelease, retainagePosition } from '../src/domain/retainage';
 import { seedState } from '../src/domain/seed';
 import type { State } from '../src/domain/types';
@@ -217,6 +220,81 @@ describe('construction draws', () => {
   });
 });
 
+describe('AI construction draw agent', () => {
+  const draft = () => s.draws.find((d) => d.status === 'draft')!;
+  it('suggests the eligible invoices and explains every exclusion', () => {
+    const g = suggestDraw(s, payson().id, '2026-12-30');
+    const inc = Object.fromEntries(g.include.map((i) => [i.invoiceNumber, i])), exc = Object.fromEntries(g.exclude.map((i) => [i.invoiceNumber, i]));
+    expect(inc['CTE-88410'].why).toContain('already paid, so this reimburses equity');
+    expect(exc['RB-PAYAPP-05'].why).toBe('Not approved yet (awaiting approval)');
+    expect(exc['RB-PAYAPP-04'].why).toBe('Already in draw #4 (draft)');
+    expect(exc['RB-PAYAPP-01']).toBeUndefined();                                   // funded history is not noise
+    expect(g.total).toBe(g.include.reduce((a, i) => a + i.amount, 0)); expect(g.suggestedLoanAmount).toBe(g.total);
+    expect(suggestDraw(s, payson().id, '2026-07-10').exclude.find((x) => x.invoiceNumber === 'BE-2207')!.why).toContain('after the draw date');
+  });
+  it('still suggests an invoice whose waiver is missing, says so, and lowers its confidence', () => {
+    const g = suggestDraw(s, payson().id, '2026-12-30', draft().id), app4 = g.include.find((i) => i.invoiceNumber === 'RB-PAYAPP-04')!;
+    expect(app4.why).toContain('LIEN WAIVER MISSING'); expect(g.notes.join(' ')).toContain('lacks a lien waiver');
+    expect(g.confidence).toBeLessThan(suggestDraw(s, payson().id, '2026-12-30').confidence);
+  });
+  it('caps the suggested loan request at availability and says equity is needed for the rest', () => {
+    s.loans.find((l) => l.id === 'LOAN-PAYSON')!.commitment = usd(3000000);
+    const g = suggestDraw(s, payson().id, '2026-12-30');
+    expect(g.suggestedLoanAmount).toBe(usd(400000)); expect(g.notes.join(' ')).toContain('would need equity');
+  });
+  it('review lists missing waivers and mismatches with the project records', () => {
+    const r = reviewDraw(s, draft().id, '2026-12-30'), kinds = r.findings.map((f) => f.kind);
+    expect(r.missingWaivers.length).toBe(1); expect(r.findings[0]).toMatchObject({ severity: 'high', kind: 'Lien waiver' });
+    expect(kinds).toContain('Change orders'); expect(kinds).toContain('Equity');     // CO-02 pending; 100% loan request while equity is still owed
+    expect(kinds).not.toContain('Over budget'); expect(kinds).not.toContain('Amount changed');
+    setBudgetTo('04-300', 400000);                                                    // tilt-up budget cut below what this draw bills
+    bill('RB-PAYAPP-04').retainageHeld = 0;                                           // the invoice changed after it was added
+    s.draws.find((d) => d.number === 3)!.items.forEach((i) => { s.bills.find((b) => b.id === i.billId)!.paid = 0; s.bills.find((b) => b.id === i.billId)!.status = 'approved'; });
+    const k2 = reviewDraw(s, draft().id, '2026-12-30').findings.map((f) => f.kind);
+    expect(k2).toContain('Over budget'); expect(k2).toContain('Amount changed'); expect(k2).toContain('Prior draw unpaid');
+    expect(reviewDraw(s, s.draws[0].id, '2026-12-30').findings.filter((f) => f.severity === 'high')).toEqual([]);   // a clean, funded draw
+  });
+  it('only reads: calling the agent changes nothing, and it exports no way to act', () => {
+    const before = JSON.stringify(s);
+    suggestDraw(s, payson().id, '2026-12-30'); suggestDraw(s, payson().id, '2026-12-30', draft().id); for (const d of s.draws) reviewDraw(s, d.id, '2026-12-30');
+    expect(JSON.stringify(s)).toBe(before);
+    expect(Object.keys(drawAgent).sort()).toEqual(['reviewDraw', 'suggestDraw']);
+  });
+});
+function setBudgetTo(code: string, dollars: number) { s.budgetLines.find((b) => b.projectId === payson().id && b.costCodeId === `CC-${code}`)!.original = usd(dollars); }
+
+describe('forecast overrides', () => {
+  const row = (code: string) => budgetReport(s, payson().id).rows.find((r) => r.costCode.code === code)!;
+  it('replaces the cost to complete for one cost code and keeps the calculated figure beside it', () => {
+    const before = row('06-200'), t0 = budgetReport(s, payson().id).totals;
+    expect(before).toMatchObject({ overridden: false, calcToComplete: usd(690000), toComplete: usd(690000), forecastAtCompletion: usd(690000), variance: 0 });
+    overrideForecast(s, U('U-MORGAN'), { projectId: payson().id, costCodeId: 'CC-06-200', toComplete: usd(735000), reason: 'Switchgear quote came in higher' });
+    expect(row('06-200')).toMatchObject({ overridden: true, calcToComplete: usd(690000), calcForecast: usd(690000), toComplete: usd(735000), forecastAtCompletion: usd(735000), variance: usd(-45000), overrideBy: 'U-MORGAN', overrideReason: 'Switchgear quote came in higher' });
+    const t1 = budgetReport(s, payson().id).totals;
+    expect(t1.calcForecast).toBe(t0.forecastAtCompletion); expect(t1.forecastAtCompletion).toBe(t0.forecastAtCompletion + usd(45000)); expect(t1.variance).toBe(usd(-90000));
+    expect([t1.revisedBudget, t1.revisedCommitments, t1.actual, t1.remainingCommitments]).toEqual([t0.revisedBudget, t0.revisedCommitments, t0.actual, t0.remainingCommitments]);
+    expect(row('03-100').variance).toBe(usd(-45000));                                 // other cost codes are untouched
+    tiesOut();
+  });
+  it('works on top of actual cost: forecast = incurred + the override', () => {
+    overrideForecast(s, U('U-MORGAN'), { projectId: payson().id, costCodeId: 'CC-04-100', toComplete: usd(50000), reason: 'Flatwork scope reduced' });
+    expect(row('04-100')).toMatchObject({ actual: usd(1330000), toComplete: usd(50000), forecastAtCompletion: usd(1380000), variance: usd(70000), calcForecast: usd(1450000) });
+  });
+  it('flows into the dashboard and the assistant', () => {
+    overrideForecast(s, U('U-MORGAN'), { projectId: payson().id, costCodeId: 'CC-06-200', toComplete: usd(735000), reason: 'x' });
+    expect(ask(s, U('U-RILEY'), 'Which development projects are projected to exceed budget?', undefined, '2026-12-30').headline).toContain('Payson Flex Industrial by $90,000');
+  });
+  it('needs a reason and a project role; clearing returns to the calculated forecast', () => {
+    const go = (who: string, reason = 'r', toComplete = usd(1)) => code(() => overrideForecast(s, U(who), { projectId: payson().id, costCodeId: 'CC-06-200', toComplete, reason }));
+    expect(go('U-AVERY')).toBe('forbidden_role'); expect(go('U-TAYLOR')).toBe('forbidden_entity'); expect(go('U-MORGAN', '  ')).toBe('reason_required'); expect(go('U-MORGAN', 'r', -1)).toBe('bad_amount');
+    expect(code(() => clearForecastOverride(s, U('U-MORGAN'), { projectId: payson().id, costCodeId: 'CC-06-200' }))).toBe('no_override');
+    expect(go('U-MORGAN')).toBe('no error'); expect(row('06-200').overridden).toBe(true);
+    clearForecastOverride(s, U('U-RILEY'), { projectId: payson().id, costCodeId: 'CC-06-200' });
+    expect(row('06-200')).toMatchObject({ overridden: false, forecastAtCompletion: usd(690000), variance: 0 });
+    expect(budgetReport(s, payson().id).totals.variance).toBe(usd(-45000));
+  });
+});
+
 describe('Phase 2 through the server and database', () => {
   const AUTH = { morgan: '00000000-0000-4000-8000-000000000002', riley: '00000000-0000-4000-8000-000000000003', taylor: '00000000-0000-4000-8000-000000000005' };
   let pg: PGlite, db: Db, org: string;
@@ -228,7 +306,7 @@ describe('Phase 2 through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql']) await pg.exec(sqlFile(f));
     org = await loadDemoOrganization(db);
     await linkAuthUser(db, org, 'U-MORGAN', AUTH.morgan); await linkAuthUser(db, org, 'U-RILEY', AUTH.riley); await linkAuthUser(db, org, 'U-TAYLOR', AUTH.taylor);
   }, 300000);
@@ -264,6 +342,21 @@ describe('Phase 2 through the server and database', () => {
     await expect(ins('RR-X1', 99999999, null)).rejects.toThrow(/exceeds the amount withheld/);
     await expect(ins('RR-X2', 100, 'U-MORGAN')).rejects.toThrow(/check/);
     await expect(pg.query(`update retainage_releases set status = 'approved', decided_by = 'U-RILEY' where org_id = $1 and status = 'pending'`, [org])).rejects.toThrow(/check/);   // approved needs its payable
+  });
+  it('a forecast override, and clearing it, survive the database round trip', async () => {
+    const pid = (await readState(db, org)).projects.find((p) => p.entityId === 'E-PAYSON')!.id;
+    expect((await as('morgan', 'forecast.override', { projectId: pid, costCodeId: 'CC-06-200', toComplete: 73500000, reason: 'Switchgear quote' })).ok).toBe(true);
+    expect(budgetReport(await readState(db, org), pid).rows.find((r) => r.costCode.code === '06-200')).toMatchObject({ overridden: true, toComplete: 73500000, overrideBy: 'U-MORGAN' });
+    await expect(pg.query(`update budget_lines set forecast_reason = null where org_id = $1 and forecast_to_complete is not null`, [org])).rejects.toThrow(/check/);   // no override without a reason
+    expect((await as('riley', 'forecast.clear', { projectId: pid, costCodeId: 'CC-06-200' })).ok).toBe(true);
+    expect((await pg.query(`select forecast_to_complete, forecast_reason, forecast_by from budget_lines where org_id = $1 and project_id = $2 and cost_code_id = 'CC-06-200'`, [org, pid])).rows[0]).toEqual({ forecast_to_complete: null, forecast_reason: null, forecast_by: null });
+    expect(budgetReport(await readState(db, org), pid).rows.find((r) => r.costCode.code === '06-200')!.overridden).toBe(false);
+  });
+  it('removing a bank match is saved as removed (a cleared field becomes empty, not left as it was)', async () => {
+    const t = (await readState(db, org)).bankTxns.find((x) => x.matchedLineId && x.bankAccountId === 'BANK-PAYSON')!;
+    expect((await as('riley', 'bank.unmatch', { txnId: t.id })).ok).toBe(true);
+    expect((await pg.query(`select matched_line_id, matched_by, matched_at from bank_transactions where org_id = $1 and id = $2`, [org, t.id])).rows[0]).toEqual({ matched_line_id: null, matched_by: null, matched_at: null });
+    expect((await as('riley', 'bank.acceptMatch', { txnId: t.id, lineId: t.matchedLineId })).ok).toBe(true);                        // and it can be matched again
   });
   it('command names are the only way in: the AI layer has no draw or release command', () => {
     const s = seedState(), riley = user(s, 'U-RILEY');

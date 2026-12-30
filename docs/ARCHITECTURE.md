@@ -148,8 +148,8 @@ row-level security with write privileges revoked.
 1. **Server build (finishes Phase 1 properly):** schema, command layer and tests are done locally. Remaining: apply to
    Supabase and deploy the function; verify sign-in and row-level security on the real project; an admin screen for
    linking sign-ins to users; live updates; document storage for invoice files.
-2. **Phase 2:** retainage release, lien waiver tracking and construction draws are built. Remaining: AI draw agent,
-   forecast overrides, lender templates, PO matching.
+2. **Phase 2:** built — retainage release, lien waiver tracking, construction draws, draw review agent, forecast
+   overrides. Remaining: lender templates, PO matching, forecast cash-flow curves.
 3. **Phase 3:** fixed assets and depreciation, CIP capitalization and transfers, capitalized interest, recurring and
    auto-reversing entries, cash-flow statement, year-end close, NCI.
 4. **Phase 4:** leases and rent escalations, CAM/NNN, debt amortization and covenants, capital accounts, calls,

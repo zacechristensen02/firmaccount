@@ -4,6 +4,7 @@
 import type { State, User } from '../domain/types';
 import { ask, type Answer } from './assistant';
 import { extractInvoice, recommend, type Extraction, type Recommendation } from './classifier';
+import { reviewDraw, suggestDraw, type DrawReview, type DrawSuggestion } from './drawAgent';
 
 export interface AiProvider {
   readonly id: string;
@@ -12,12 +13,14 @@ export interface AiProvider {
   classifyBill(s: State, input: { vendorId?: string; description: string; entityId?: string }): Recommendation;
   extractInvoice(s: State, text: string): Extraction;
   answer(s: State, actor: User, question: string, scope: string[] | undefined, asOf: string): Answer;
+  suggestDraw(s: State, projectId: string, asOf: string, forDrawId?: string): DrawSuggestion;
+  reviewDraw(s: State, drawId: string, asOf: string): DrawReview;
 }
 
 export const rulesProvider: AiProvider = {
   id: 'rules-v1', status: 'simulated',
   description: 'Deterministic pattern-matching engine running in the browser. No language model is connected.',
-  classifyBill: recommend, extractInvoice, answer: ask,
+  classifyBill: recommend, extractInvoice, answer: ask, suggestDraw, reviewDraw,
 };
 
 /** What an AI agent is allowed to do. Enforced by construction: agents are pure functions that return suggestions. */
