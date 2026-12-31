@@ -8,6 +8,7 @@ import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankRevi
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { clearSpread, saveSpread, setCommittedEquity, setForecastHoldback, setFundingRule, setPaymentLag } from './domain/cashForecast';
 import { receiveOnPo } from './domain/purchaseOrders';
+import { recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from './domain/debt';
 import { createCapitalCall, createInvestor, decideDistribution, issueCapitalCall, payDistribution, proposeDistribution, receiveCapital, setCommitment, voidCapitalCall, voidDistribution } from './domain/equity';
 import { importAccounts, importBudget, importOpeningBalances } from './domain/imports';
 import { allocateBillLine, recordStored, reverseAllocation } from './domain/allocations';
@@ -137,6 +138,12 @@ export const COMMANDS: Record<string, Command> = {
   'import.accounts': { shape: { entityId: 's', rows: 'a' }, run: (s, a, i) => importAccounts(s, a, i as any) },
   'import.openingBalances': { shape: { entityId: 's', date: 's', rows: 'a', memo: 's?' }, run: (s, a, i) => importOpeningBalances(s, a, i as any) },
   'import.budget': { shape: { projectId: 's', rows: 'a' }, run: (s, a, i) => importBudget(s, a, i as any) },
+  'loan.setTerms': { shape: { loanId: 's', amortMonths: 'i', scheduleStart: 's', payment: 'i?' }, run: (s, a, i) => setLoanTerms(s, a, i as any) },
+  'loan.recordPayment': { shape: { loanId: 's', dueDate: 's', date: 's', bankAccountId: 's' }, run: (s, a, i) => recordLoanPayment(s, a, i as any) },
+  'loan.voidPayment': { shape: { paymentId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidLoanPayment(s, a, i as any) },
+  'covenant.set': { shape: { loanId: 's', kind: 's', threshold: 'i', frequency: 's', note: 's?' }, run: (s, a, i) => setCovenant(s, a, i as any) },
+  'covenant.retire': { shape: { covenantId: 's' }, run: (s, a, i) => retireCovenant(s, a, i as any) },
+  'covenant.test': { shape: { covenantId: 's', asOf: 's', note: 's?' }, run: (s, a, i) => saveCovenantTest(s, a, i as any) },
   'investor.create': { shape: { name: 's', kind: 's', contact: 's?' }, run: (s, a, i) => createInvestor(s, a, i as any) },
   'equity.commit': { shape: { entityId: 's', investorId: 's', committed: 'i', ownershipBps: 'i', date: 's', openingContributed: 'i?' }, run: (s, a, i) => setCommitment(s, a, i as any) },
   'capitalCall.create': { shape: { entityId: 's', date: 's', dueDate: 's', purpose: 's', total: 'i', lines: 'a?' }, run: (s, a, i) => createCapitalCall(s, a, i as any) },

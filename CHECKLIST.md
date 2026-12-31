@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 267 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 274 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 10 investor equity tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 17 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,8 +529,8 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built. Not started: loan amortization and
-covenants, leases and CAM/NNN reconciliation, operating budgets, waterfalls, portfolio forecasting, saved reports.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; part B (debt) follows below. Not started:
+leases and CAM/NNN reconciliation, operating budgets, waterfalls, portfolio forecasting, saved reports.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -574,13 +574,54 @@ Limits, as built:
 - Whether a distribution is allowed under the operating agreement, loan covenants or law is not checked.
 - The project cash forecast still takes committed equity as a figure a person enters; it is not linked to these records.
 
+## Phase 4, part B — debt (branch `phase-4`)
+
+Steps 1–3 are built. The schedule and the covenant figures are management's calculations: **the lender's statement and the
+loan agreement's definitions govern**, and none of this has been reviewed by a CPA or counsel.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Repayment terms and amortization schedule | **Done** | Capital → Debt Management → Loan detail |
+| 2. Recording scheduled loan payments | **Simulated** (posts to the ledger; no money moves) | same page, schedule |
+| 3. Covenants and saved covenant tests | **Done** (management definitions) | same page, covenants |
+
+- **Terms and schedule.** For a permanent loan a controller or executive sets months of amortization (0 for interest only),
+  the first payment tracked here and the monthly payment (a level payment is worked out when left blank; a payment that
+  does not cover the first month's interest is refused). The schedule runs monthly to maturity from the ledger balance,
+  with whatever is left shown as a balloon. It shows the balance it expects today against the ledger, and any payments due
+  and not recorded.
+- **Payments.** Accounting or a controller records the next scheduled payment: interest is a month on the loan's ledger
+  balance, the rest is principal, paid from the borrower's own bank account, and refused when that account does not hold the
+  cash. Payments are recorded in order. Only the latest can be voided, by a reversing entry, and then recorded again.
+- **Covenants.** Minimum debt service coverage, maximum loan to value, minimum debt yield and minimum liquidity, each with
+  a threshold and a testing frequency. The page works each one out from the books and shows pass or fail and the cushion.
+  A controller or executive saves a test as a snapshot; a test that does not pass needs a note. A covenant is retired, not
+  edited, and its saved tests keep the threshold they were run against.
+- Six new commands (114 in total), in demo mode and database mode; migration 0017 (3 tables, 70 in total). The database
+  keeps loan payments and covenants from being edited or deleted, saved tests append-only, one live payment per due date,
+  and each payment's entry equal to the payment.
+- Tests (7): schedule arithmetic to the cent and the balloon; terms limits; payment posting, order, cash check, void and
+  re-record; covenant calculations; saved-test rules; plus the server and database path. All existing tie-outs and the cash
+  flow check are still zero.
+- Demo figures moved: none. Geneva and Freedom have terms on file (payments unchanged at $112,025 and $38,567, first tracked
+  payment January 2027) and five covenants between them; no payment or test is recorded. Freedom's liquidity covenant does
+  not pass ($419,998 against $500,000), and its loan matures in September 2027 with a $5.8 million balloon.
+
+Limits, as built:
+- 30/360 monthly interest at the rate on file. No rate resets for floating loans, escrows, late charges, prepayment,
+  extensions or refinancing. Debt service recorded before this build as ordinary entries is not on the schedule.
+- Covenant inputs are fixed: annualized NOI is the last three full months times four, value is management's estimate, and
+  liquidity is today's unrestricted cash whatever date is chosen. No add-backs, cure rights, reporting deadlines or
+  compliance certificate.
+- Construction loans get covenants but not a repayment schedule.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 remainder: amortization and covenants, leases, CAM/NNN reconciliation, operating expense budgets, waterfalls and
+Phase 4 remainder: leases, CAM/NNN reconciliation, operating expense budgets, waterfalls and
 preferred returns, capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,

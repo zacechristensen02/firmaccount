@@ -1,3 +1,4 @@
+import { LoanWorkbench } from './debt';
 import { invoiceOpen } from '../../domain/ar';
 import { daysBetween } from '../../domain/core';
 import { incomeStatement, roleBalance } from '../../domain/ledger';
@@ -63,6 +64,7 @@ export function Debt() {
         { header: 'DSCR (run-rate)', num: true, cell: (r) => (r.dscr === null ? '—' : <span className={r.dscr < 1.25 ? 'neg' : ''}>{r.dscr.toFixed(2)}×</span>) }, { header: 'LTV (est.)', num: true, cell: (r) => (r.ltv === null ? '—' : `${(r.ltv * 100).toFixed(1)}%`) },
         { header: 'Maturity', cell: (r) => <>{r.l.maturity} {r.months <= 12 ? <Badge tone="bad">{r.months} mo</Badge> : r.months <= 24 ? <Badge tone="warn">{r.months} mo</Badge> : <span className="muted small">{r.months} mo</span>}</> },
       ]} /></Card>
+      <LoanWorkbench />
     </div>
   );
 }

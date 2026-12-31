@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation' | 'capital_receipt' | 'distribution';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation' | 'capital_receipt' | 'distribution' | 'loan_payment';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -226,6 +226,8 @@ export interface Loan {
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
   /** How projected draws are split between loan and equity. Used by the cash forecast only; it does not control real draws. Default equity_first. */
   /** projection only: commitment the lender is expected to hold back until completion; taken out of availability in the cash forecast and in-balance test, never out of real draws */ forecastHoldback?: Cents;
+  /** Repayment terms for a permanent loan, set by a person: months of amortization (0 = interest only), the first payment tracked here, and the monthly payment. */
+  amortMonths?: number; scheduleStart?: ISODate; scheduledPayment?: Cents;
   fundingRule?: 'equity_first' | 'loan_share'; /** for loan_share: the loan's part of each month's funding, in basis points */ loanShareBps?: number;
 }
 export interface Property {
@@ -251,6 +253,16 @@ export interface AccrualWorksheet {
   approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
   voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
 }
+/** A scheduled loan payment recorded as paid: Dr Interest Expense and the loan, Cr cash. Simulated: no money moves. */
+export interface LoanPayment {
+  id: ID; loanId: ID; entityId: ID; dueDate: ISODate; date: ISODate; interest: Cents; principal: Cents; amount: Cents; bankAccountId: ID; jeId: ID; recordedBy: ID; simulated: true;
+  voidedBy?: ID; voidReason?: string; voidJeId?: ID;
+}
+export type CovenantKind = 'dscr_min' | 'ltv_max' | 'debt_yield_min' | 'liquidity_min';
+/** A financial covenant on a loan. Ratios are held in basis points of the ratio (1.25x = 12500, 65% = 6500); liquidity is in cents. */
+export interface Covenant { id: ID; loanId: ID; entityId: ID; kind: CovenantKind; threshold: number; frequency: 'quarterly' | 'annual'; note?: string; active: boolean; createdBy: ID; createdAt: string; retiredBy?: ID }
+/** A covenant test a person ran and saved: the figures as they stood. Never edited. */
+export interface CovenantTest { id: ID; covenantId: ID; loanId: ID; entityId: ID; asOf: ISODate; value: number; threshold: number; numerator: Cents; denominator: Cents; pass: boolean; note?: string; testedBy: ID; testedAt: string }
 /** An outside party that holds an interest in one or more entities. Not a user and not an entity in these books. */
 export interface Investor { id: ID; name: string; kind: 'individual' | 'trust' | 'fund' | 'sponsor'; contact?: string; fictional: true; createdBy: ID; createdAt: string }
 /** One investor's stake in one entity: how much they have committed and their ownership share. */
@@ -299,6 +311,7 @@ export interface State {
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
+  loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
   investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];

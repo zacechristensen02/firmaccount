@@ -5,7 +5,9 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cashFlow } from '../src/domain/cashflow';
 import { user } from '../src/domain/core';
 import { capitalAccounts, createCapitalCall, createInvestor, decideDistribution, entityStakes, equityTieOut, issueCapitalCall, payDistribution, proRataCall, proposeDistribution, receiveCapital, setCommitment, unrestrictedCash, voidCapitalCall, voidDistribution } from '../src/domain/equity';
+import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants, loanSchedule, monthInterest, recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from '../src/domain/debt';
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
+import { loanBalance } from '../src/domain/metrics';
 import { controlChecks } from '../src/domain/metrics';
 import { usd } from '../src/domain/money';
 import { seedState } from '../src/domain/seed';
@@ -112,6 +114,85 @@ describe('capital accounts', () => {
   });
 });
 
+// ---------------------------------------------------------------- Part B: debt
+describe('loan terms and the amortization schedule', () => {
+  it('each row is a month of interest on the balance and the rest principal, ending in a balloon at maturity', () => {
+    const sc = loanSchedule(s, 'LOAN-GENEVA', '2026-12-31'), loan = s.loans.find((l) => l.id === 'LOAN-GENEVA')!;
+    expect(sc).toMatchObject({ hasTerms: true, startingPrincipal: usd(18883600), difference: 0 }); expect(sc.startingPrincipal).toBe(loanBalance(s, loan)); expect(sc.rows.length).toBe(55);
+    let bal = sc.startingPrincipal;
+    for (const r of sc.rows) { expect(r.opening).toBe(bal); expect(r.interest).toBe(monthInterest(bal, 585)); expect(r.payment).toBe(r.interest + r.principal); if (!r.balloon) expect(r.payment).toBe(usd(112025)); bal -= r.principal; expect(r.balance).toBe(bal); }
+    expect(bal).toBe(0); expect(sc.rows[0]).toMatchObject({ due: '2027-01-01', interest: usd(92057.55), principal: usd(19967.45) });
+    expect(sc.rows[54]).toMatchObject({ due: '2031-07-01', balloon: true }); expect(sc.balloon).toBe(sc.rows[54].principal); expect(sc.balloon).toBe(usd(17653523.06));
+    expect(sc.totalInterest).toBe(sc.rows.reduce((a, r) => a + r.interest, 0));
+    expect(levelPayment(usd(100000), 600, 360)).toBe(usd(599.56)); expect(levelPayment(usd(120000), 0, 12)).toBe(usd(10000));
+  });
+  it('terms are for permanent loans, set by a controller or executive, and must cover the interest', () => {
+    const r = U('U-RILEY');
+    expect(code(() => setLoanTerms(s, r, { loanId: 'LOAN-PAYSON', amortMonths: 300, scheduleStart: '2027-01-01' }))).toBe('not_permanent');
+    expect(code(() => setLoanTerms(s, U('U-AVERY'), { loanId: 'LOAN-GENEVA', amortMonths: 300, scheduleStart: '2027-01-01' }))).toBe('forbidden_role');
+    expect(code(() => setLoanTerms(s, r, { loanId: 'LOAN-GENEVA', amortMonths: 300, scheduleStart: '2027-01-01', payment: usd(90000) }))).toBe('payment_below_interest');
+    expect(code(() => setLoanTerms(s, r, { loanId: 'LOAN-GENEVA', amortMonths: 300, scheduleStart: '2031-08-01' }))).toBe('bad_date');
+    const io = setLoanTerms(s, r, { loanId: 'LOAN-GENEVA', amortMonths: 0, scheduleStart: '2027-01-01' }); expect(io.scheduledPayment).toBe(usd(92057.55));
+    const sc = loanSchedule(s, 'LOAN-GENEVA', '2026-12-31'); expect(sc.rows.slice(0, -1).every((x) => x.principal === 0)).toBe(true); expect(sc.balloon).toBe(usd(18883600));
+    const lvl = setLoanTerms(s, r, { loanId: 'LOAN-GENEVA', amortMonths: 300, scheduleStart: '2027-01-01' }); expect(lvl.scheduledPayment).toBe(levelPayment(usd(18883600), 585, 300)); expect(lvl.monthlyDebtService).toBe(lvl.scheduledPayment);
+  });
+});
+
+describe('loan payments', () => {
+  const pay = (due: string, date = due, who = 'U-AVERY') => recordLoanPayment(s, U(who), { loanId: 'LOAN-GENEVA', dueDate: due, date, bankAccountId: 'BANK-GENEVA' });
+  it('posts interest, principal and cash, in order, and the ledger then agrees with the schedule', () => {
+    const loan = s.loans.find((l) => l.id === 'LOAN-GENEVA')!, cash = gl('E-GENEVA', '1000'), bal = loanBalance(s, loan), exp = incomeStatement(s, ['E-GENEVA'], undefined, undefined).netIncome;
+    expect(loanSchedule(s, 'LOAN-GENEVA', '2027-01-15')).toMatchObject({ difference: usd(19967.45) }); expect(loanSchedule(s, 'LOAN-GENEVA', '2027-01-15').pastDue.map((r) => r.due)).toEqual(['2027-01-01']);
+    expect(code(() => pay('2027-02-01'))).toBe('out_of_order'); expect(code(() => pay('2027-01-15'))).toBe('not_scheduled');
+    const p = pay('2027-01-01'), je = s.journal.find((j) => j.id === p.jeId)!;
+    expect(p).toMatchObject({ interest: usd(92057.55), principal: usd(19967.45), amount: usd(112025), simulated: true });
+    expect(je.lines.map((l) => [l.accountId.split(':')[1], l.debit, l.credit])).toEqual([['7000', usd(92057.55), 0], ['2600', usd(19967.45), 0], ['1000', 0, usd(112025)]]);
+    expect(gl('E-GENEVA', '1000')).toBe(cash - usd(112025)); expect(loanBalance(s, loan)).toBe(bal - usd(19967.45)); expect(incomeStatement(s, ['E-GENEVA'], undefined, undefined).netIncome).toBe(exp - usd(92057.55));
+    expect(loanSchedule(s, 'LOAN-GENEVA', '2027-01-15')).toMatchObject({ difference: 0, pastDue: [] }); expect(code(() => pay('2027-01-01'))).toBe('already_recorded');
+    const p2 = pay('2027-02-01'); expect(p2.interest).toBe(monthInterest(bal - usd(19967.45), 585)); expect(p2.amount).toBe(usd(112025));
+    expect(code(() => recordLoanPayment(s, U('U-AVERY'), { loanId: 'LOAN-GENEVA', dueDate: '2027-03-01', date: '2027-03-01', bankAccountId: 'BANK-FREEDOM' }))).toBe('commingling');
+    expect(code(() => pay('2027-03-01', '2027-03-01', 'U-MORGAN'))).toBe('forbidden_role');
+    for (const t of debtTieOut(s, s.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0);
+    expect(cashFlow(s, ['E-GENEVA'], '2027-01-01', '2027-02-28').check).toBe(0); zero();
+  });
+  it('is refused when the account does not hold the cash; only the latest payment can be voided, by a reversing entry', () => {
+    setLoanTerms(s, U('U-RILEY'), { loanId: 'LOAN-FREEDOM', amortMonths: 12, scheduleStart: '2027-01-01', payment: usd(2000000) });       // far more than Freedom holds
+    const fr = () => recordLoanPayment(s, U('U-AVERY'), { loanId: 'LOAN-FREEDOM', dueDate: '2027-01-01', date: '2027-01-01', bankAccountId: 'BANK-FREEDOM' });
+    expect(code(fr)).toBe('insufficient_cash'); expect(s.loanPayments.length).toBe(0);
+    const a = pay('2027-01-01'), b = pay('2027-02-01'), loan = s.loans.find((l) => l.id === 'LOAN-GENEVA')!, n = s.journal.length;
+    expect(code(() => voidLoanPayment(s, U('U-RILEY'), { paymentId: a.id, date: '2027-02-02', reason: 'x' }))).toBe('not_latest'); expect(code(() => voidLoanPayment(s, U('U-AVERY'), { paymentId: b.id, date: '2027-02-02', reason: 'x' }))).toBe('forbidden_role');
+    voidLoanPayment(s, U('U-RILEY'), { paymentId: b.id, date: '2027-02-02', reason: 'Recorded twice' }); expect(s.journal.length).toBe(n + 1); expect(b).toMatchObject({ voidReason: 'Recorded twice' });
+    expect(loanBalance(s, loan)).toBe(usd(18883600) - a.principal); expect(loanSchedule(s, 'LOAN-GENEVA', '2027-02-15').next?.due).toBe('2027-02-01');
+    expect(pay('2027-02-01', '2027-02-03').amount).toBe(usd(112025));                      // and it can be recorded again
+    for (const t of debtTieOut(s, s.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0); zero();
+  });
+});
+
+describe('covenants', () => {
+  const cov = (loan: string, kind: string, st: State = s) => st.covenants.find((c) => c.loanId === loan && c.kind === kind && c.active)!;
+  it('are worked out from the books: ratio, pass or fail, and cushion', () => {
+    const g = checkCovenant(s, cov('LOAN-GENEVA', 'dscr_min').id, '2026-12-31'), q = incomeStatement(s, ['E-GENEVA'], '2026-09-01', '2026-11-30').noi * 4;
+    expect(g).toMatchObject({ numerator: q, denominator: usd(112025) * 12, pass: true }); expect(g.value).toBe(Math.round((q * 10000) / (usd(112025) * 12))); expect(g.cushion).toBe(g.value! - 12500);
+    expect(formatCovenant('dscr_min', g.value!)).toBe('1.70x');
+    expect(checkCovenant(s, cov('LOAN-GENEVA', 'ltv_max').id, '2026-12-31')).toMatchObject({ numerator: usd(18883600), denominator: usd(36500000), value: 5174, pass: true, cushion: 1326 });
+    expect(checkCovenant(s, cov('LOAN-FREEDOM', 'debt_yield_min').id, '2026-12-31')).toMatchObject({ value: 1079, pass: true });
+    expect(checkCovenant(s, cov('LOAN-FREEDOM', 'liquidity_min').id, '2026-12-31')).toMatchObject({ value: usd(419998), pass: false, cushion: usd(419998 - 500000) });
+    expect(loanCovenants(s, 'LOAN-FREEDOM', '2026-12-31').map((k) => k.pass)).toEqual([true, true, false]);
+  });
+  it('a saved test is a snapshot; a failing one needs a note; a covenant is retired, not edited', () => {
+    const r = U('U-RILEY'), before = JSON.stringify(s.journal), liq = cov('LOAN-FREEDOM', 'liquidity_min');
+    expect(code(() => saveCovenantTest(s, r, { covenantId: liq.id, asOf: '2026-12-31' }))).toBe('note_required'); expect(code(() => saveCovenantTest(s, U('U-AVERY'), { covenantId: liq.id, asOf: '2026-12-31', note: 'x' }))).toBe('forbidden_role');
+    const t = saveCovenantTest(s, r, { covenantId: liq.id, asOf: '2026-12-31', note: 'Sponsor to fund $100,000 before quarter-end reporting' });
+    expect(t).toMatchObject({ pass: false, value: usd(419998), threshold: usd(500000) }); expect(checkCovenant(s, liq.id, '2026-12-31').lastTest?.id).toBe(t.id);
+    const ok = saveCovenantTest(s, r, { covenantId: cov('LOAN-GENEVA', 'dscr_min').id, asOf: '2026-12-31' }); expect(ok.pass).toBe(true); expect(JSON.stringify(s.journal)).toBe(before);
+    expect(code(() => setCovenant(s, r, { loanId: 'LOAN-GENEVA', kind: 'dscr_min', threshold: 13000, frequency: 'quarterly' }))).toBe('duplicate_covenant');
+    retireCovenant(s, r, { covenantId: cov('LOAN-GENEVA', 'dscr_min').id }); expect(setCovenant(s, r, { loanId: 'LOAN-GENEVA', kind: 'dscr_min', threshold: 13000, frequency: 'quarterly' }).threshold).toBe(13000);
+    expect(s.covenantTests.find((x) => x.id === ok.id)!.threshold).toBe(12500);            // the earlier test keeps the threshold it was run against
+    expect(code(() => setCovenant(s, r, { loanId: 'LOAN-GENEVA', kind: 'ltv_max', threshold: 10001, frequency: 'annual' }))).toBe('bad_percent');
+    expect(code(() => saveCovenantTest(s, r, { covenantId: ok.covenantId, asOf: '2026-12-31' }))).toBe('not_active');
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -123,7 +204,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -140,6 +221,23 @@ describe('investor equity through the server and database', () => {
     expect(dist1(st)).toMatchObject({ status: 'paid', payDate: '2026-12-30' });
     for (const t of equityTieOut(st, st.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0);
     expect(capitalAccounts(st, DEP).reduce((a, x) => a + x.contributions, 0)).toBe(usd(500000));
+  });
+  it('a loan payment and a covenant test run as commands and the database guards them', async () => {
+    expect((await run('riley', 'loan.recordPayment', { loanId: 'LOAN-GENEVA', dueDate: '2027-02-01', date: '2027-02-01', bankAccountId: 'BANK-GENEVA' })).ok).toBe(false);          // out of order
+    expect((await run('avery', 'loan.recordPayment', { loanId: 'LOAN-GENEVA', dueDate: '2027-01-01', date: '2027-01-01', bankAccountId: 'BANK-GENEVA' })).ok).toBe(true);
+    let st = await readState(db, ORG); const p = st.loanPayments[0];
+    expect(p).toMatchObject({ dueDate: '2027-01-01', interest: usd(92057.55), principal: usd(19967.45) }); expect(st.loans.find((l) => l.id === 'LOAN-GENEVA')).toMatchObject({ amortMonths: 360, scheduleStart: '2027-01-01', scheduledPayment: usd(112025) });
+    expect(loanSchedule(st, 'LOAN-GENEVA', '2027-01-15').difference).toBe(0);
+    await expect(pg.query(`update loan_payments set principal = principal + 1, amount = amount + 1 where org_id = $1 and id = $2`, [ORG, p.id])).rejects.toThrow(/cannot be edited/);
+    await expect(pg.query(`delete from loan_payments where org_id = $1 and id = $2`, [ORG, p.id])).rejects.toThrow(/cannot be deleted/);
+    const liq = st.covenants.find((c) => c.loanId === 'LOAN-FREEDOM' && c.kind === 'liquidity_min')!;
+    expect((await run('riley', 'covenant.test', { covenantId: liq.id, asOf: '2026-12-31' })).ok).toBe(false);
+    expect((await run('riley', 'covenant.test', { covenantId: liq.id, asOf: '2026-12-31', note: 'Sponsor to fund the shortfall' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(st.covenantTests[0]).toMatchObject({ pass: false, note: 'Sponsor to fund the shortfall', threshold: usd(500000) });
+    await expect(pg.query(`update covenant_tests set pass = true where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed or deleted/);
+    await expect(pg.query(`update covenants set threshold = 1 where org_id = $1 and id = $2`, [ORG, liq.id])).rejects.toThrow(/cannot be edited/);
+    expect((await run('riley', 'loan.voidPayment', { paymentId: p.id, date: '2027-01-02', reason: 'Wrong account' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(st.loanPayments[0]).toMatchObject({ voidReason: 'Wrong account' }); expect(loanSchedule(st, 'LOAN-GENEVA', '2027-01-15').next?.due).toBe('2027-01-01');
   });
   it('the database refuses changes that the engine would never make', async () => {
     const st = await readState(db, ORG), c = call1(st), d = dist1(st);

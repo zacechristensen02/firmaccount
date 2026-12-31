@@ -168,6 +168,15 @@ in an entity. `createCapitalCall` / `issueCapitalCall` write a call and post not
 `voidDistribution` posts the opposite. `capitalAccounts` and `equityTieOut` are read-only. Separation of duties (preparer
 versus issuer, proposer versus approver) is enforced in the engine and again by database check constraints.
 
+## Debt (`domain/debt.ts`)
+
+Repayment terms live on the `Loan` (`amortMonths`, `scheduleStart`, `scheduledPayment`). `loanSchedule` is computed on read
+from the ledger balance the day before the first tracked payment; recorded payments replace their scheduled rows.
+`recordLoanPayment` takes a month of interest on the ledger balance (`monthInterest`, 30/360), posts Dr 7000 and the loan
+account, Cr cash (source `loan_payment`), and refuses out-of-order payments and an account without the cash.
+`checkCovenant` computes a covenant from the books using integer cross-multiplication for the pass test;
+`saveCovenantTest` stores the figures as an append-only snapshot.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -240,7 +249,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-67 tables in sixteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+70 tables in seventeen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

@@ -10,6 +10,7 @@ import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
 import { saveAccrual, submitAccrual } from './accruals';
 import { receiveOnPo } from './purchaseOrders';
 import { recordStored } from './allocations';
+import { setCovenant, setLoanTerms } from './debt';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -365,6 +366,16 @@ export function seedState(): State {
   // Depreciation is run month by month for July–October. November is left for a person to review and post.
   for (const period of ['2026-07', '2026-08', '2026-09', '2026-10']) for (const e of ['E-GENEVA', 'E-FREEDOM'])
     postDepreciation(s, riley, { entityId: e, period, expectedTotal: depreciationPreview(s, e, period).total });
+
+  // Phase 4: repayment terms and covenants on the two permanent loans. The payments keep the amounts already on file, the
+  // first payment tracked here is January's, and no covenant test has been saved, so nothing is posted.
+  setLoanTerms(s, riley, { loanId: 'LOAN-GENEVA', amortMonths: 360, scheduleStart: '2027-01-01', payment: usd(112025) });
+  setLoanTerms(s, riley, { loanId: 'LOAN-FREEDOM', amortMonths: 300, scheduleStart: '2027-01-01', payment: usd(38567) });
+  setCovenant(s, riley, { loanId: 'LOAN-GENEVA', kind: 'dscr_min', threshold: 12500, frequency: 'quarterly', note: 'Tested on trailing results each quarter' });
+  setCovenant(s, riley, { loanId: 'LOAN-GENEVA', kind: 'ltv_max', threshold: 6500, frequency: 'annual' });
+  setCovenant(s, riley, { loanId: 'LOAN-FREEDOM', kind: 'dscr_min', threshold: 12000, frequency: 'quarterly' });
+  setCovenant(s, riley, { loanId: 'LOAN-FREEDOM', kind: 'debt_yield_min', threshold: 900, frequency: 'annual' });
+  setCovenant(s, riley, { loanId: 'LOAN-FREEDOM', kind: 'liquidity_min', threshold: usd(500000), frequency: 'quarterly', note: 'Borrower to hold unrestricted cash' });
 
   // Phase 4: outside investors in the equity vehicle (E-DEP). Its $5,135,000 of capital already in the ledger is assigned
   // to them; a capital call has been issued and a distribution proposed. Neither posts anything until money is recorded.
