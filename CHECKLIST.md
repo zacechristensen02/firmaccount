@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 298 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 303 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 41 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 46 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,7 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls), E (operating budgets) and F (portfolio cash forecast) follow below. Not started: saved reports, portfolio analytics.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls), E (operating budgets), F (portfolio cash forecast) and G (transfers between entities) follow below. Not started: saved reports, portfolio analytics.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -785,6 +785,43 @@ Limits, as built:
 - Without an approved budget the expense line is an average of recent actuals, which carries any one-off cost forward.
 - No saved scenarios, no weekly view, and no comparison of an earlier forecast with what happened.
 
+## Phase 4, part G — transfers between entities (branch `phase-4`)
+
+Steps 1–3 are built. Owners carry their investment at cost, which is common practice for these structures; this
+**has not been reviewed by a CPA**, and whether an operating agreement or loan permits a transfer is not checked.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Contributions from owner entities | **Done** (simulated: no money moves) | Real Estate → Transfers Between Entities |
+| 2. Distributions to owner entities, and voids | **Done** (simulated) | same page |
+| 3. Requested transfers in the cash forecast; tie-outs | **Done** | Reporting → Cash Flow Forecasting; same page |
+
+- **Request.** For an entity wholly owned by other entities in the books, accounting or a controller requests a
+  contribution or a distribution with a date, amount and reason. It is split by recorded ownership. Nothing posts.
+- **Approval.** A controller or executive who did not request it, with access to every entity involved, approves it.
+  Approval posts one entry in the entity (cash against Contributed Capital or Distributions, by owner) and one in each
+  owner (Investments against cash), all dated the same day and all carrying the transfer's id. Everything is checked
+  first, so it posts in every entity or in none: each payer must hold the cash on that date and the month must be open.
+- **Void.** A request is withdrawn; a posted transfer is reversed with the opposite entries in every entity (controller).
+- **Cash forecast.** A requested transfer appears on both sides, in the entity and in each owner, and adds to zero
+  across the portfolio. Once posted it is in the cash balances instead.
+- **Tie-outs.** Posted transfers against the entity's equity entries and against the owners' investment entries. The
+  consolidated balance sheet still eliminates to zero after a transfer.
+- Three new commands (131 in total), in demo mode and database mode; migration 0022 (2 tables, 82 in total). The database
+  keeps the terms and split fixed, the requester from deciding, the shares at 100% and equal to the total, and a posted
+  transfer tied to one entry in the entity and one in each owner.
+- Tests (5): the split and both sides of the forecast; approval and elimination; a distribution and the refusals; withdrawal
+  and reversal; and the server and database path. All existing tie-outs are still zero.
+- Demo figures moved: none. Two requests are waiting for approval and post nothing: a $1,000,000 contribution into Valley
+  Grove (Duke Holdings $800,000, Duke Equity Partners $200,000) and a $300,000 distribution from Geneva.
+
+Limits, as built:
+- Every transfer is split by ownership. A contribution from one owner only, which would change ownership, is not supported,
+  and neither are loans between entities (those remain journal entries).
+- One bank account per entity is used: its first unrestricted account.
+- Entities with outside investors are not covered here; they use Capital Calls and Distributions.
+- The forecast still does not decide transfers for you: it shows requested ones, not what would be needed to cover a shortfall.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
@@ -792,7 +829,7 @@ another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
 Phase 4 remainder: waterfalls beyond a single preferred return and promote,
-capital calls and cash transfers between entities, portfolio analytics, custom saved reports.
+loans and uneven contributions between entities, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
 notification delivery.

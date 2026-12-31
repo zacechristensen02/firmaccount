@@ -209,6 +209,14 @@ accounts to the NNN leases. Months are stored as a JSON array of twelve integers
 line agrees with the page it comes from. `portfolioCashForecast` adds the entity results. Only planned items and minimum
 cash are stored; the forecast itself never is.
 
+## Transfers between entities (`domain/transfers.ts`)
+
+An `EntityTransfer` is split by `Entity.owners`. `transferCheck` is the single list of reasons a transfer cannot post
+(bank accounts, cash on the date, closed months, changed ownership); `decideTransfer` runs it before the first
+`postEntry`, so the three or more entries are all-or-nothing even outside a store transaction. Entries carry source type
+`entity_transfer` and the counterparty entity on the equity and investment lines, which is what the consolidation
+eliminates on.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -281,7 +289,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-80 tables in twenty-one files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+82 tables in twenty-two files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

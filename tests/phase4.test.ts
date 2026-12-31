@@ -9,6 +9,8 @@ import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants,
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
 import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
 import { runCommand } from '../src/commands';
+import { decideTransfer, ownerEntities, requestTransfer, transferCheck, transferTieOut, voidTransfer } from '../src/domain/transfers';
+import { balanceSheet } from '../src/domain/ledger';
 import { addCashPlanItem, entityCashForecast, portfolioCashForecast, removeCashPlanItem, setCashMinimum } from '../src/domain/portfolioCash';
 import { approveOperatingBudget, approvedBudget, budgetVsActual, discardOperatingBudget, draftBudget, recoveryCheck, saveOperatingBudget, setVarianceNote } from '../src/domain/opBudget';
 import { prorate, setWaterfallTerms, waterfallAllocation, waterfallPositions, waterfallStale, waterfallTerms } from '../src/domain/waterfall';
@@ -435,6 +437,47 @@ describe('portfolio cash forecast', () => {
   });
 });
 
+describe('transfers between entities', () => {
+  const AS = '2026-12-31', all = () => s.entities.map((e) => e.id), xfr = (e: string) => s.entityTransfers.find((t) => t.entityId === e)!, ties = () => { for (const t of transferTieOut(s, all())) expect(t.difference, t.label).toBe(0); };
+  const fl = (e: string, k: string, asOf = AS) => entityCashForecast(s, e, asOf).lines.find((l) => l.key === k)!;
+  it('a request is split by ownership, posts nothing, and shows on both sides of the cash forecast', () => {
+    const v = xfr('E-VG'); expect(v).toMatchObject({ kind: 'contribution', status: 'requested', total: usd(1000000), number: 1 }); expect(v.lines).toEqual([{ ownerEntityId: 'E-HOLD', bps: 8000, amount: usd(800000) }, { ownerEntityId: 'E-DEP', bps: 2000, amount: usd(200000) }]);
+    expect(JSON.stringify(s.journal.length)).toBe(JSON.stringify(base.journal.length)); expect(ownerEntities(s, DEP)).toBeNull(); expect(transferTieOut(s, all())).toEqual([]);
+    expect(fl('E-VG', 'transfer_in').months[0]).toBe(usd(1000000)); expect(fl('E-HOLD', 'transfer_out').months[0]).toBe(-usd(800000)); expect(fl('E-HOLD', 'transfer_in').months[0]).toBe(usd(240000)); expect(fl('E-GENEVA', 'transfer_out').months[0]).toBe(-usd(300000));
+    const p = portfolioCashForecast(s, all(), AS), tot = (k: string) => p.lines.find((l) => l.key === k)!.total; expect(tot('transfer_in') + tot('transfer_out')).toBe(0); expect(tot('transfer_in')).toBe(usd(1300000));
+    expect(transferCheck(s, v)).toMatchObject({ ok: true, problems: [] }); expect(transferCheck(s, v).payers.map((x) => [x.entity.id, x.needs])).toEqual([['E-HOLD', usd(800000)], ['E-DEP', usd(200000)]]);
+  });
+  it('approval by a second person posts in the entity and in each owner, and the consolidation still eliminates', () => {
+    const v = xfr('E-VG'), cash = (e: string) => unrestrictedCash(s, e), was = { vg: cash('E-VG'), hold: cash('E-HOLD'), dep: cash(DEP), cap: gl('E-VG', '3000'), inv: gl('E-HOLD', '1800') };
+    expect(code(() => decideTransfer(s, U('U-AVERY'), { transferId: v.id, approve: true }))).toBe('forbidden_role'); expect(code(() => decideTransfer(s, U('U-RILEY'), { transferId: v.id, approve: false }))).toBe('reason_required');
+    decideTransfer(s, U('U-RILEY'), { transferId: v.id, approve: true }); expect(v).toMatchObject({ status: 'posted', postDate: '2027-01-15', decidedBy: 'U-RILEY', simulated: true }); expect(v.jeIds!.length).toBe(3);
+    expect([cash('E-VG') - was.vg, cash('E-HOLD') - was.hold, cash(DEP) - was.dep]).toEqual([usd(1000000), -usd(800000), -usd(200000)]); expect(gl('E-VG', '3000') - was.cap).toBe(usd(1000000)); expect(gl('E-HOLD', '1800') - was.inv).toBe(usd(800000));
+    const subJe = s.journal.find((j) => j.id === v.jeIds![0])!; expect(subJe).toMatchObject({ entityId: 'E-VG', source: { type: 'entity_transfer', id: v.id } }); expect(subJe.lines.map((l) => [l.accountId.split(':')[1], l.debit, l.credit, l.counterpartyEntityId ?? ''])).toEqual([['3000', 0, usd(800000), 'E-HOLD'], ['3000', 0, usd(200000), DEP], ['1000', usd(1000000), 0, '']]);
+    expect(balanceSheet(s, all()).difference).toBe(0); expect(balanceSheet(s, all()).totalAssets).toBe(balanceSheet(base, base.entities.map((e) => e.id)).totalAssets); zero(); ties(); expect(transferTieOut(s, all()).length).toBe(2);
+    expect(incomeStatement(s, all(), undefined, undefined).netIncome).toBe(incomeStatement(base, all(), undefined, undefined).netIncome); expect(fl('E-VG', 'transfer_in', '2027-01-31').total).toBe(0);
+    expect(code(() => decideTransfer(s, U('U-JORDAN'), { transferId: v.id, approve: true }))).toBe('not_requested');
+    const own = requestTransfer(s, U('U-RILEY'), { entityId: 'E-VG', kind: 'contribution', date: '2027-02-01', total: usd(1000), memo: 'x' }); expect(own.number).toBe(2); expect(code(() => decideTransfer(s, U('U-RILEY'), { transferId: own.id, approve: true }))).toBe('self_approval');
+  });
+  it('a distribution goes the other way, and is refused when the cash or the period does not allow it', () => {
+    const g = xfr('E-GENEVA'), cash = (e: string) => unrestrictedCash(s, e), was = { g: cash('E-GENEVA'), hold: cash('E-HOLD'), d: gl('E-GENEVA', '3100'), inv: gl(DEP, '1800') };
+    decideTransfer(s, U('U-JORDAN'), { transferId: g.id, approve: true, note: 'Within the loan covenants' }); expect(g.decisionNote).toBe('Within the loan covenants');
+    expect([cash('E-GENEVA') - was.g, cash('E-HOLD') - was.hold]).toEqual([-usd(300000), usd(240000)]); expect(gl('E-GENEVA', '3100') - was.d).toBe(-usd(300000)); expect(gl(DEP, '1800') - was.inv).toBe(-usd(60000)); expect(balanceSheet(s, all()).difference).toBe(0); zero(); ties();
+    const a = U('U-AVERY'), r = U('U-RILEY'), big = requestTransfer(s, a, { entityId: 'E-GENEVA', kind: 'distribution', date: '2027-01-25', total: usd(5000000), memo: 'Too much' });
+    expect(transferCheck(s, big).ok).toBe(false); expect(code(() => decideTransfer(s, r, { transferId: big.id, approve: true }))).toBe('cannot_post'); decideTransfer(s, r, { transferId: big.id, approve: false, note: 'Not enough cash' }); expect(big.status).toBe('rejected');
+    const old = requestTransfer(s, a, { entityId: 'E-GENEVA', kind: 'distribution', date: '2026-10-15', total: usd(1000), memo: 'In a closed month' }); expect(code(() => decideTransfer(s, r, { transferId: old.id, approve: true }))).toBe('cannot_post'); decideTransfer(s, r, { transferId: old.id, approve: true, date: '2027-01-25' }); expect(old.postDate).toBe('2027-01-25');
+    expect(code(() => requestTransfer(s, a, { entityId: DEP, kind: 'distribution', date: '2027-01-25', total: usd(1000), memo: 'x' }))).toBe('no_owner_entities'); expect(code(() => requestTransfer(s, U('U-TAYLOR'), { entityId: 'E-VG', kind: 'contribution', date: '2027-01-25', total: usd(1000), memo: 'x' }))).toBe('forbidden_entity');
+    expect(code(() => requestTransfer(s, a, { entityId: 'E-VG', kind: 'loan' as never, date: '2027-01-25', total: usd(1000), memo: 'x' }))).toBe('bad_input'); expect(code(() => requestTransfer(s, U('U-JORDAN'), { entityId: 'E-VG', kind: 'contribution', date: '2027-01-25', total: usd(1000), memo: 'x' }))).toBe('forbidden_role');
+  });
+  it('a request is withdrawn and a posted transfer is reversed in every entity', () => {
+    const a = U('U-AVERY'), r = U('U-RILEY'), g = xfr('E-GENEVA'), v = xfr('E-VG'), tb = JSON.stringify(trialBalance(s, all()));
+    voidTransfer(s, a, { transferId: g.id, date: '2027-01-02', reason: 'Hold the cash' }); expect(g).toMatchObject({ status: 'void', voidReason: 'Hold the cash' }); expect(g.voidJeIds).toBeUndefined(); expect(s.journal.length).toBe(base.journal.length);
+    decideTransfer(s, r, { transferId: v.id, approve: true }); expect(code(() => voidTransfer(s, a, { transferId: v.id, date: '2027-01-16', reason: 'x' }))).toBe('forbidden_role'); expect(code(() => voidTransfer(s, r, { transferId: v.id, date: '2027-01-14', reason: 'x' }))).toBe('bad_date');
+    voidTransfer(s, r, { transferId: v.id, date: '2027-01-16', reason: 'Draw delayed' }); expect(v.voidJeIds!.length).toBe(3); expect(s.journal.find((j) => j.id === v.voidJeIds![0])!.kind).toBe('reversing');
+    expect(JSON.stringify(trialBalance(s, all()))).toBe(tb); ties(); zero(); expect(balanceSheet(s, all()).difference).toBe(0); expect(code(() => voidTransfer(s, r, { transferId: v.id, date: '2027-01-17', reason: 'x' }))).toBe('not_open');
+    expect(code(() => runCommand(s, a, 'transfer.request', { entityId: 'E-VG', kind: 'contribution', date: '2027-02-01', total: usd(1000), memo: 'x', lines: [] }))).toBe('bad_input');
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -446,7 +489,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql', '0021_phase4_portfolio_cash.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql', '0021_phase4_portfolio_cash.sql', '0022_phase4_entity_transfers.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -553,5 +596,19 @@ describe('investor equity through the server and database', () => {
     expect((await run('riley', 'cashPlan.removeItem', { itemId: item.id })).ok).toBe(true); expect((await run('riley', 'cashPlan.removeItem', { itemId: item.id })).ok).toBe(false);
     st = await readState(db, ORG); expect(st.cashPlanItems.find((x) => x.id === item.id)).toMatchObject({ status: 'removed', removedBy: 'U-RILEY' });
     await expect(pg.query(`update cash_plan_items set status = 'active', removed_by = null, removed_at = null where org_id = $1 and id = $2`, [ORG, item.id])).rejects.toThrow(/cannot be changed/);
+  });
+  it('a transfer between entities is approved, posted in three entities, voided, and guarded by the database', async () => {
+    let st = await readState(db, ORG); const v = st.entityTransfers.find((t) => t.entityId === 'E-VG')!; expect(v).toMatchObject({ status: 'requested', total: usd(1000000) }); expect(v.lines.length).toBe(2);
+    const before = unrestrictedCash(st, 'E-VG');
+    expect((await run('avery', 'transfer.decide', { transferId: v.id, approve: true })).ok).toBe(false); { const res = await run('riley', 'transfer.decide', { transferId: v.id, approve: true }); expect(JSON.stringify(res)).toContain('"ok":true'); }
+    st = await readState(db, ORG); const p = st.entityTransfers.find((t) => t.id === v.id)!; expect(p).toMatchObject({ status: 'posted', postDate: '2027-01-15', decidedBy: 'U-RILEY' }); expect(p.jeIds!.length).toBe(3); expect(unrestrictedCash(st, 'E-VG') - before).toBe(usd(1000000));
+    for (const t of transferTieOut(st, st.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0); expect(balanceSheet(st, st.entities.map((e) => e.id)).difference).toBe(0);
+    await expect(pg.query(`update entity_transfers set total = total + 1 where org_id = $1 and id = $2`, [ORG, v.id])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`update entity_transfers set je_ids = '["x"]' where org_id = $1 and id = $2`, [ORG, v.id])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`delete from entity_transfers where org_id = $1 and id = $2`, [ORG, v.id])).rejects.toThrow(/cannot be deleted/);
+    await expect(pg.query(`update entity_transfer_lines set amount = amount + 1 where org_id = $1 and transfer_id = $2`, [ORG, v.id])).rejects.toThrow(/cannot be changed/);
+    expect((await run('riley', 'transfer.void', { transferId: v.id, date: '2027-01-16', reason: 'Draw delayed' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(st.entityTransfers.find((t) => t.id === v.id)).toMatchObject({ status: 'void', voidReason: 'Draw delayed' }); expect(st.entityTransfers.find((t) => t.id === v.id)!.voidJeIds!.length).toBe(3); expect(unrestrictedCash(st, 'E-VG')).toBe(before);
+    expect((await run('avery', 'transfer.request', { entityId: 'E-DEP', kind: 'distribution', date: '2027-01-20', total: usd(1000), memo: 'x' })).ok).toBe(false);
   });
 });

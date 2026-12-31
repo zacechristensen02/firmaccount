@@ -81,6 +81,7 @@ export const COLLECTIONS: Collection[] = [
   { key: 'varianceNotes', table: 'variance_notes' },
   { key: 'cashPlanItems', table: 'cash_plan_items' },
   { key: 'cashMinimums', table: 'cash_minimums' },
+  { key: 'entityTransfers', table: 'entity_transfers', children: [{ field: 'lines', table: 'entity_transfer_lines', fk: 'transfer_id', mode: 'replace' }] },
   { key: 'camReconciliations', table: 'cam_reconciliations', children: [{ field: 'lines', table: 'cam_lines', fk: 'reconciliation_id', mode: 'replace' }] },
   { key: 'receipts', table: 'receipts', children: [{ field: 'applications', table: 'receipt_applications', fk: 'receipt_id', mode: 'append' }] },
   { key: 'bankTxns', table: 'bank_transactions' },

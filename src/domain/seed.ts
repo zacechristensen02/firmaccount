@@ -15,6 +15,7 @@ import { createLease, prepareCam } from './leases';
 import { setWaterfallTerms } from './waterfall';
 import { approveOperatingBudget, saveOperatingBudget } from './opBudget';
 import { addCashPlanItem, setCashMinimum } from './portfolioCash';
+import { requestTransfer } from './transfers';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -410,6 +411,9 @@ export function seedState(): State {
     // Cash forecast settings (fictional): minimum cash for three entities and one planned payment. Nothing posts.
     setCashMinimum(s, riley, { entityId: 'E-GENEVA', minimum: usd(250000) }); setCashMinimum(s, riley, { entityId: 'E-FREEDOM', minimum: usd(500000) }); setCashMinimum(s, riley, { entityId: 'E-VG', minimum: usd(250000) });
     addCashPlanItem(s, avery, { entityId: 'E-GENEVA', date: '2027-04-15', direction: 'out', amount: usd(185000), description: 'Roof section replacement, building A (fictional)' });
+    // Two transfers with the owner entities, requested and waiting for approval (fictional). A request posts nothing.
+    requestTransfer(s, avery, { entityId: 'E-VG', kind: 'contribution', date: '2027-01-15', total: usd(1000000), memo: 'Equity for the January and February draws' });
+    requestTransfer(s, avery, { entityId: 'E-GENEVA', kind: 'distribution', date: '2027-01-20', total: usd(300000), memo: 'Fourth-quarter distribution of operating cash' });
     setWaterfallTerms(s, riley, { entityId: dep, active: true, prefRateBps: 800, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: sponsor, note: 'Fictional terms for the demonstration' });
     proposeDistribution(s, riley, { entityId: dep, date: '2026-12-28', kind: 'waterfall', total: usd(120000), memo: 'Fourth-quarter distribution of operating cash' }); }
 

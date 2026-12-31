@@ -44,12 +44,12 @@ export function setCashMinimum(s: State, actor: User, input: { entityId: ID; min
   return m;
 }
 
-export type CashLineKey = 'ar' | 'rent' | 'other_revenue' | 'calls' | 'plan_in' | 'opex' | 'ap' | 'debt' | 'project' | 'distributions' | 'plan_out';
+export type CashLineKey = 'ar' | 'rent' | 'other_revenue' | 'calls' | 'transfer_in' | 'plan_in' | 'opex' | 'ap' | 'debt' | 'project' | 'distributions' | 'transfer_out' | 'plan_out';
 export const CASH_LINES: { key: CashLineKey; label: string; inflow: boolean }[] = [
   { key: 'ar', label: 'Open receivables, by due date', inflow: true }, { key: 'rent', label: 'Rent and expense estimates from leases', inflow: true }, { key: 'other_revenue', label: 'Other revenue', inflow: true },
-  { key: 'calls', label: 'Capital calls issued, not yet received', inflow: true }, { key: 'plan_in', label: 'Planned receipts entered by a person', inflow: true },
+  { key: 'calls', label: 'Capital calls issued, not yet received', inflow: true }, { key: 'transfer_in', label: 'Transfers between entities, requested', inflow: true }, { key: 'plan_in', label: 'Planned receipts entered by a person', inflow: true },
   { key: 'opex', label: 'Operating expenses', inflow: false }, { key: 'ap', label: 'Open payables, by due date', inflow: false }, { key: 'debt', label: 'Loan payments', inflow: false },
-  { key: 'project', label: 'Project costs paid from equity', inflow: false }, { key: 'distributions', label: 'Distributions approved, not yet paid', inflow: false }, { key: 'plan_out', label: 'Planned payments entered by a person', inflow: false }];
+  { key: 'project', label: 'Project costs paid from equity', inflow: false }, { key: 'distributions', label: 'Distributions approved, not yet paid', inflow: false }, { key: 'transfer_out', label: 'Transfers between entities, requested', inflow: false }, { key: 'plan_out', label: 'Planned payments entered by a person', inflow: false }];
 export interface CashLine { key: CashLineKey; label: string; inflow: boolean; /** signed: receipts positive, payments negative */ months: Cents[]; total: Cents }
 export interface EntityCash { entity: Entity; opening: Cents; lines: CashLine[]; net: Cents[]; ending: Cents[]; minimum?: Cents; /** months that end below the minimum (or below zero when none is set) */ short: string[]; lowest: { period: string; amount: Cents }; /** where the figures came from and what is left out */ basis: string[] }
 export interface CashForecastOptions { months?: number; /** what-if only, never saved: share of future lease billings assumed collected */ collectionBps?: number }
@@ -93,6 +93,10 @@ export function entityCashForecast(s: State, entityId: ID, asOf: ISODate, opts: 
   }
   for (const c of s.capitalCalls) if (c.entityId === entityId && c.status === 'issued') put('calls', c.dueDate, sum(c.lines.map((l) => l.amount - l.received)));
   for (const d of s.distributions) if (d.entityId === entityId && d.status === 'approved') put('distributions', d.date, -d.total);
+  // Requested transfers with the owner entities: the entity's side, and each owner's side. Across both they add to zero.
+  for (const t of s.entityTransfers) if (t.status === 'requested') { const into = t.kind === 'contribution';
+    if (t.entityId === entityId) put(into ? 'transfer_in' : 'transfer_out', t.date, into ? t.total : -t.total);
+    for (const l of t.lines) if (l.ownerEntityId === entityId) put(into ? 'transfer_out' : 'transfer_in', t.date, into ? -l.amount : l.amount); }
   for (const i of s.cashPlanItems) if (i.entityId === entityId && i.status === 'active' && i.date > asOf && i.date <= last) put(i.direction === 'in' ? 'plan_in' : 'plan_out', i.date, i.direction === 'in' ? i.amount : -i.amount);
 
   const lines = CASH_LINES.map((l): CashLine => ({ ...l, months: m[l.key], total: sum(m[l.key]) })), net = periods.map((_, i) => sum(lines.map((l) => l.months[i])));

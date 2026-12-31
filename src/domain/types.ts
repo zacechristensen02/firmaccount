@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation' | 'capital_receipt' | 'distribution' | 'loan_payment';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation' | 'capital_receipt' | 'distribution' | 'loan_payment' | 'entity_transfer';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -303,6 +303,16 @@ export interface OperatingBudget {
 }
 /** A person's explanation of a budget variance on one account for one month. An empty note means it was cleared. */
 export interface VarianceNote { id: ID; entityId: ID; period: string; accountNumber: string; note: string; notedBy: ID; notedAt: string }
+export interface EntityTransferLine { ownerEntityId: ID; bps: number; amount: Cents }
+/**
+ * Capital moving between an entity and the entities that own it, split by ownership: a contribution in, or a distribution out.
+ * Requested by one person and approved by another; approval posts one entry in the entity and one in each owner. Simulated: no money moves.
+ */
+export interface EntityTransfer {
+  id: ID; entityId: ID; number: number; kind: 'contribution' | 'distribution'; date: ISODate; total: Cents; memo: string; lines: EntityTransferLine[];
+  status: 'requested' | 'posted' | 'rejected' | 'void'; requestedBy: ID; requestedAt: string; decidedBy?: ID; decidedAt?: string; decisionNote?: string;
+  postDate?: ISODate; jeIds?: ID[]; voidedBy?: ID; voidReason?: string; voidJeIds?: ID[]; simulated: true;
+}
 /** A cash receipt or payment a person expects and wants in the cash forecast. A plan only: it posts nothing and pays nothing. */
 export interface CashPlanItem { id: ID; entityId: ID; date: ISODate; direction: 'in' | 'out'; amount: Cents; description: string; status: 'active' | 'removed'; createdBy: ID; createdAt: string; removedBy?: ID; removedAt?: string }
 /** The unrestricted cash an entity is meant to keep on hand; the forecast flags months that end below it. */
@@ -347,7 +357,7 @@ export interface State {
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
-  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[]; cashPlanItems: CashPlanItem[]; cashMinimums: CashMinimum[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[]; cashPlanItems: CashPlanItem[]; cashMinimums: CashMinimum[]; entityTransfers: EntityTransfer[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }
