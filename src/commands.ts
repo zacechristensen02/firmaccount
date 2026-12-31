@@ -11,6 +11,7 @@ import { receiveOnPo } from './domain/purchaseOrders';
 import { approveCam, billMonth, createLease, discardCam, endLease, prepareCam } from './domain/leases';
 import { recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from './domain/debt';
 import { setWaterfallTerms } from './domain/waterfall';
+import { addCashPlanItem, removeCashPlanItem, setCashMinimum } from './domain/portfolioCash';
 import { approveOperatingBudget, discardOperatingBudget, saveOperatingBudget, setVarianceNote } from './domain/opBudget';
 import { createCapitalCall, createInvestor, decideDistribution, issueCapitalCall, payDistribution, proposeDistribution, receiveCapital, setCommitment, voidCapitalCall, voidDistribution } from './domain/equity';
 import { importAccounts, importBudget, importOpeningBalances } from './domain/imports';
@@ -167,6 +168,9 @@ export const COMMANDS: Record<string, Command> = {
   'opBudget.approve': { shape: { budgetId: 's' }, run: (s, a, i) => approveOperatingBudget(s, a, i as any) },
   'opBudget.discard': { shape: { budgetId: 's' }, run: (s, a, i) => discardOperatingBudget(s, a, i as any) },
   'opBudget.note': { shape: { entityId: 's', period: 's', accountNumber: 's', note: 's' }, run: (s, a, i) => setVarianceNote(s, a, i as any) },
+  'cashPlan.addItem': { shape: { entityId: 's', date: 's', direction: 's', amount: 'i', description: 's' }, run: (s, a, i) => addCashPlanItem(s, a, i as any) },
+  'cashPlan.removeItem': { shape: { itemId: 's' }, run: (s, a, i) => removeCashPlanItem(s, a, i as any) },
+  'cashPlan.setMinimum': { shape: { entityId: 's', minimum: 'i' }, run: (s, a, i) => setCashMinimum(s, a, i as any) },
   'distribution.void': { shape: { distributionId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidDistribution(s, a, i as any) },
   'po.receive': { shape: { contractId: 's', costCodeId: 's', date: 's', amount: 'i', note: 's?' }, run: (s, a, i) => receiveOnPo(s, a, i as any) },
   'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },

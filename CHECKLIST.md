@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 293 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 298 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 36 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 41 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,7 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls) and E (operating budgets) follow below. Not started: portfolio forecasting, saved reports.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls), E (operating budgets) and F (portfolio cash forecast) follow below. Not started: saved reports, portfolio analytics.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -745,6 +745,46 @@ Limits, as built:
 - Variance notes are not required by the month-end close checklist.
 - The recovery check uses the default recoverable accounts and each lease's fixed share, like the CAM reconciliation.
 
+## Phase 4, part F — portfolio cash flow forecast (branch `phase-4`)
+
+Steps 1–3 are built. This is a planning projection from records already in the books. It posts nothing, pays nothing,
+is not a lender calculation and **has not been reviewed by a CPA**.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Twelve-month cash forecast for an entity | **Done** | Reporting → Cash Flow Forecasting |
+| 2. Portfolio roll-up and minimum-cash warnings | **Done** | same page |
+| 3. Planned items and minimum cash a person sets | **Done** | same page, with an entity selected |
+
+- **Entity forecast.** Starts from unrestricted cash in the ledger on the as-of date and runs the next twelve months:
+  open receivables and non-project payables by due date; rent and expense estimates from leases (skipping any month
+  already billed); operating expenses and other revenue from the approved operating budget, or the average of the last
+  three months where there is none; loan payments from the repayment schedule, including the balance due at maturity;
+  the equity share of project cost from the project funding forecast; capital calls issued and not yet received;
+  distributions approved and not yet paid. Each entity lists where its figures came from.
+- **Portfolio.** The entity forecasts added together, and a table of each entity's lowest month-end against its minimum.
+  The page says how many entities fall short even when the total does not.
+- **Planned items and minimums.** Accounting, a controller or an executive adds a dated receipt or payment with a
+  description; it is removed rather than edited. A controller or executive sets the minimum cash an entity should keep.
+  A "rent collected %" box is a what-if that is never saved.
+- Three new commands (128 in total), in demo mode and database mode; migration 0021 (2 tables, 80 in total). The database
+  keeps planned items from being edited or deleted and one minimum per entity.
+- Tests (5): an entity's lines and arithmetic; the budget and billed-month rules and the what-if; the maturity, project
+  and minimum flags and the roll-up; the records and their rules; and the server and database path. Tie-outs still zero.
+- Demo figures moved: none. Minimum cash is set for Geneva ($250,000), Freedom ($500,000) and Valley Grove ($250,000),
+  and Geneva has one planned payment ($185,000 roof work in April 2027). The forecast shows Freedom's loan balance of
+  about $5.8 million falling due in September 2027 and Valley Grove needing about $810,000 a month of equity.
+
+Limits, as built:
+- No cash moving between entities: distributions from property entities to their owners, capital into project entities
+  and intercompany settlements are not modeled, so one entity's surplus does not cover another's shortfall.
+- Timing is assumed: rent collected in the month billed, expenses paid in the month budgeted, anything overdue in the
+  first month. The forecast starts with the month after the as-of date, so it is meant to be run as of a month-end.
+- Not included unless added as planned items: income taxes, leasing costs, tenant improvements, sales and refinancings,
+  credits from a CAM reconciliation, and proposed distributions. Restricted cash is left out.
+- Without an approved budget the expense line is an average of recent actuals, which carries any one-off cost forward.
+- No saved scenarios, no weekly view, and no comparison of an earlier forecast with what happened.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
@@ -752,7 +792,7 @@ another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
 Phase 4 remainder: waterfalls beyond a single preferred return and promote,
-capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
+capital calls and cash transfers between entities, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
 notification delivery.

@@ -202,6 +202,13 @@ life. `budgetVsActual` is a read: two calls to `incomeStatement` (the month, and
 budget's lines, so its totals equal the income statement by construction. `recoveryCheck` joins the budget's recoverable
 accounts to the NNN leases. Months are stored as a JSON array of twelve integers on each line.
 
+## Portfolio cash forecast (`domain/portfolioCash.ts`)
+
+`entityCashForecast` is a read that assembles signed monthly lines from other modules' own functions (`invoiceOpen`,
+`openBalance`, `baseRentFor`, `approvedBudget`, `loanSchedule`, `fundingForecast`) rather than recomputing them, so each
+line agrees with the page it comes from. `portfolioCashForecast` adds the entity results. Only planned items and minimum
+cash are stored; the forecast itself never is.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -274,7 +281,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-78 tables in twenty files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+80 tables in twenty-one files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

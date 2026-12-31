@@ -303,6 +303,10 @@ export interface OperatingBudget {
 }
 /** A person's explanation of a budget variance on one account for one month. An empty note means it was cleared. */
 export interface VarianceNote { id: ID; entityId: ID; period: string; accountNumber: string; note: string; notedBy: ID; notedAt: string }
+/** A cash receipt or payment a person expects and wants in the cash forecast. A plan only: it posts nothing and pays nothing. */
+export interface CashPlanItem { id: ID; entityId: ID; date: ISODate; direction: 'in' | 'out'; amount: Cents; description: string; status: 'active' | 'removed'; createdBy: ID; createdAt: string; removedBy?: ID; removedAt?: string }
+/** The unrestricted cash an entity is meant to keep on hand; the forecast flags months that end below it. */
+export interface CashMinimum { id: ID; entityId: ID; minimum: Cents; updatedBy: ID; updatedAt: string }
 /** How an entity's distributions are divided: preferred return, return of capital, an optional catch-up, then a split with a promote. Entered by a person from the operating agreement; one set per entity. */
 export interface WaterfallTerms {
   id: ID; entityId: ID; active: boolean; /** simple annual rate on unreturned capital, actual days over 365, not compounded */ prefRateBps: number; /** capital already contributed earns from this date */ startDate: ISODate;
@@ -343,7 +347,7 @@ export interface State {
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
-  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[]; cashPlanItems: CashPlanItem[]; cashMinimums: CashMinimum[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

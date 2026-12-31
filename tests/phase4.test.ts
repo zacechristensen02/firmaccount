@@ -9,6 +9,7 @@ import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants,
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
 import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
 import { runCommand } from '../src/commands';
+import { addCashPlanItem, entityCashForecast, portfolioCashForecast, removeCashPlanItem, setCashMinimum } from '../src/domain/portfolioCash';
 import { approveOperatingBudget, approvedBudget, budgetVsActual, discardOperatingBudget, draftBudget, recoveryCheck, saveOperatingBudget, setVarianceNote } from '../src/domain/opBudget';
 import { prorate, setWaterfallTerms, waterfallAllocation, waterfallPositions, waterfallStale, waterfallTerms } from '../src/domain/waterfall';
 import { loanBalance } from '../src/domain/metrics';
@@ -391,6 +392,49 @@ describe('operating budgets', () => {
   });
 });
 
+describe('portfolio cash forecast', () => {
+  const AS = '2026-12-31', line = (e: ReturnType<typeof entityCashForecast>, k: string) => e.lines.find((l) => l.key === k)!;
+  it('builds twelve months for an entity from leases, actuals, the loan schedule and planned items', () => {
+    const g = entityCashForecast(s, 'E-GENEVA', AS);
+    expect(g.opening).toBe(unrestrictedCash(s, 'E-GENEVA')); expect(g.net.length).toBe(12);
+    expect(line(g, 'rent').months.slice(0, 2)).toEqual([usd(229900), usd(229900)]); expect(line(g, 'rent').months[8]).toBe(line(g, 'rent').months[7] - usd(38500) * 1.025 - usd(7700));       // Alpine's lease ends 31 August
+    expect(line(g, 'opex').months[0]).toBe(-usd(38850));                                    // no approved 2027 budget: the average of October to December
+    expect(line(g, 'debt').months.every((x) => x === -usd(112025))).toBe(true); expect(line(g, 'plan_out').months[3]).toBe(-usd(185000)); expect(line(g, 'plan_out').total).toBe(-usd(185000));
+    expect(line(g, 'ar').months[0]).toBe(s.arInvoices.filter((i) => i.entityId === 'E-GENEVA' && i.status === 'open').reduce((a, i) => a + i.total - i.received, 0)); expect(line(g, 'ar').months.slice(1).every((x) => x === 0)).toBe(true);
+    for (let i = 0; i < 12; i++) expect(g.ending[i]).toBe(g.opening + g.net.slice(0, i + 1).reduce((a, x) => a + x, 0));
+    expect(g.net[0]).toBe(g.lines.reduce((a, l) => a + l.months[0], 0)); expect(g).toMatchObject({ minimum: usd(250000), short: [] });
+    expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+  it('uses the approved budget once there is one, and does not count a billed month twice', () => {
+    const before = entityCashForecast(s, 'E-GENEVA', AS); approveOperatingBudget(s, U('U-RILEY'), { budgetId: draftBudget(s, 'E-GENEVA', 2027)!.id });
+    const g = entityCashForecast(s, 'E-GENEVA', AS); expect(line(g, 'opex').months[0]).toBe(-usd(40800)); expect(g.basis.join(' ')).toContain('approved 2027 budget');       // interest and depreciation in the budget are left out
+    billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2027-01' });
+    const after = entityCashForecast(s, 'E-GENEVA', AS); expect(line(after, 'rent').months[0]).toBe(0); expect(line(after, 'rent').months[1]).toBe(usd(229900)); expect(line(after, 'ar').months[0]).toBe(line(before, 'ar').months[0]);   // January's invoices are dated after the as-of date
+    const jan = entityCashForecast(s, 'E-GENEVA', '2027-01-01'); expect(line(jan, 'ar').months[0]).toBe(line(before, 'ar').months[0] + usd(229900)); expect(line(jan, 'rent').months[0]).toBe(usd(229900));       // a day later the January invoices are open receivables and the forecast starts in February
+    expect(line(entityCashForecast(s, 'E-GENEVA', AS, { collectionBps: 9000 }), 'rent').months[1]).toBe(usd(206910));
+  });
+  it('shows a loan maturity and project equity needs, and flags months below the minimum', () => {
+    const f = entityCashForecast(s, 'E-FREEDOM', AS), sc = loanSchedule(s, 'LOAN-FREEDOM', AS), balloon = sc.rows.find((r) => r.balloon)!;
+    expect(line(f, 'debt').months[0]).toBe(-usd(38567)); expect(line(f, 'debt').months[f.net.length - 4]).toBe(-balloon.payment); expect(line(f, 'debt').total).toBe(-sc.rows.reduce((a, r) => a + r.payment, 0));
+    expect(f.short[0]).toBe('2027-01'); expect(f.short).toEqual(['2027-01', '2027-02', '2027-03', '2027-09', '2027-10', '2027-11', '2027-12']); expect(f.lowest.period).toBe('2027-09'); expect(f.lowest.amount).toBeLessThan(0);          // under its $500,000 minimum at first, then the loan matures
+    const vg = entityCashForecast(s, 'E-VG', AS); expect(line(vg, 'project').total).toBeLessThan(0); expect(line(vg, 'debt').total).toBe(0); expect(vg.short.length).toBeGreaterThan(0);
+    const dep = entityCashForecast(s, DEP, AS); expect(line(dep, 'calls').months[0]).toBe(usd(500000)); expect(line(dep, 'distributions').total).toBe(0);            // proposed, not approved
+    decideDistribution(s, U('U-JORDAN'), { distributionId: dist1().id, approve: true }); expect(line(entityCashForecast(s, DEP, AS), 'distributions').months[0]).toBe(-usd(120000));
+    const p = portfolioCashForecast(s, s.entities.map((e) => e.id), AS); expect(p.entities.length).toBe(8); expect(p.opening).toBe(p.entities.reduce((a, e) => a + e.opening, 0));
+    for (let i = 0; i < 12; i++) expect(p.ending[i]).toBe(p.entities.reduce((a, e) => a + e.ending[i], 0)); expect(p.shortEntities).toBeGreaterThanOrEqual(3); expect(p.lines.find((l) => l.key === 'rent')!.total).toBe(p.entities.reduce((a, e) => a + line(e, 'rent').total, 0));
+  });
+  it('keeps planned items and minimums as records a person sets', () => {
+    const a = U('U-AVERY'), r = U('U-RILEY'), item = { entityId: 'E-FREEDOM', date: '2027-08-15', direction: 'in' as const, amount: usd(6000000), description: 'Refinance proceeds (assumed)' };
+    expect(code(() => addCashPlanItem(s, U('U-MORGAN'), item))).toBe('forbidden_role'); expect(code(() => addCashPlanItem(s, a, { ...item, amount: 0 }))).toBe('bad_amount'); expect(code(() => addCashPlanItem(s, a, { ...item, description: ' ' }))).toBe('description_required');
+    expect(code(() => addCashPlanItem(s, a, { ...item, direction: 'sideways' as never }))).toBe('bad_input'); expect(code(() => addCashPlanItem(s, U('U-TAYLOR'), { ...item, entityId: 'E-PAYSON' }))).toBe('forbidden_entity');
+    const i = addCashPlanItem(s, a, item), f = entityCashForecast(s, 'E-FREEDOM', AS); expect(line(f, 'plan_in').months[7]).toBe(usd(6000000)); expect(f.lowest.amount).toBeGreaterThan(0);
+    removeCashPlanItem(s, a, { itemId: i.id }); expect(code(() => removeCashPlanItem(s, a, { itemId: i.id }))).toBe('not_active'); expect(line(entityCashForecast(s, 'E-FREEDOM', AS), 'plan_in').total).toBe(0); expect(s.cashPlanItems.find((x) => x.id === i.id)).toMatchObject({ status: 'removed', removedBy: 'U-AVERY' });
+    expect(code(() => setCashMinimum(s, a, { entityId: 'E-GENEVA', minimum: usd(1) }))).toBe('forbidden_role'); expect(code(() => setCashMinimum(s, r, { entityId: 'E-GENEVA', minimum: -1 }))).toBe('bad_amount');
+    setCashMinimum(s, r, { entityId: 'E-GENEVA', minimum: usd(1500000) }); expect(s.cashMinimums.filter((m) => m.entityId === 'E-GENEVA').length).toBe(1); expect(entityCashForecast(s, 'E-GENEVA', AS).short).toContain('2027-01');
+    expect(code(() => runCommand(s, a, 'cashPlan.addItem', { ...item, extra: 1 }))).toBe('bad_input'); expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal)); zero();
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -402,7 +446,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql', '0021_phase4_portfolio_cash.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -497,5 +541,17 @@ describe('investor equity through the server and database', () => {
     expect((await run('avery', 'opBudget.note', { entityId: 'E-GENEVA', period: '2026-12', accountNumber: '6100', note: 'Dock door repairs' })).ok).toBe(true);
     st = await readState(db, ORG); expect(approvedBudget(st, 'E-FREEDOM', 2027)).toMatchObject({ approvedBy: 'U-RILEY', version: 1 }); expect(budgetVsActual(st, 'E-GENEVA', 2026, 12)).toMatchObject({ flagged: 1, explained: 1 });
     await expect(pg.query(`delete from variance_notes where org_id = $1`, [ORG])).rejects.toThrow(/cannot be deleted/);
+  });
+  it('planned cash items and minimums are saved as commands and guarded by the database', async () => {
+    let st = await readState(db, ORG); expect(st.cashMinimums.length).toBe(3); expect(st.cashPlanItems[0]).toMatchObject({ entityId: 'E-GENEVA', direction: 'out', amount: usd(185000), status: 'active' });
+    expect((await run('avery', 'cashPlan.addItem', { entityId: 'E-FREEDOM', date: '2027-08-15', direction: 'in', amount: usd(6000000), description: 'Refinance proceeds (assumed)' })).ok).toBe(true);
+    expect((await run('avery', 'cashPlan.setMinimum', { entityId: 'E-FREEDOM', minimum: usd(400000) })).ok).toBe(false); expect((await run('riley', 'cashPlan.setMinimum', { entityId: 'E-FREEDOM', minimum: usd(400000) })).ok).toBe(true);
+    st = await readState(db, ORG); const item = st.cashPlanItems.find((x) => x.entityId === 'E-FREEDOM')!; expect(st.cashMinimums.find((m) => m.entityId === 'E-FREEDOM')!.minimum).toBe(usd(400000)); expect(st.cashMinimums.length).toBe(3);
+    expect(entityCashForecast(st, 'E-FREEDOM', '2026-12-31').lines.find((l) => l.key === 'plan_in')!.total).toBe(usd(6000000));
+    await expect(pg.query(`update cash_plan_items set amount = 1 where org_id = $1 and id = $2`, [ORG, item.id])).rejects.toThrow(/cannot be edited/);
+    await expect(pg.query(`delete from cash_plan_items where org_id = $1 and id = $2`, [ORG, item.id])).rejects.toThrow(/cannot be deleted/);
+    expect((await run('riley', 'cashPlan.removeItem', { itemId: item.id })).ok).toBe(true); expect((await run('riley', 'cashPlan.removeItem', { itemId: item.id })).ok).toBe(false);
+    st = await readState(db, ORG); expect(st.cashPlanItems.find((x) => x.id === item.id)).toMatchObject({ status: 'removed', removedBy: 'U-RILEY' });
+    await expect(pg.query(`update cash_plan_items set status = 'active', removed_by = null, removed_at = null where org_id = $1 and id = $2`, [ORG, item.id])).rejects.toThrow(/cannot be changed/);
   });
 });

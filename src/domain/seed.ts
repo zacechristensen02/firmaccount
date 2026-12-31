@@ -14,6 +14,7 @@ import { setCovenant, setLoanTerms } from './debt';
 import { createLease, prepareCam } from './leases';
 import { setWaterfallTerms } from './waterfall';
 import { approveOperatingBudget, saveOperatingBudget } from './opBudget';
+import { addCashPlanItem, setCashMinimum } from './portfolioCash';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -406,6 +407,9 @@ export function seedState(): State {
     const c1 = createCapitalCall(s, riley, { entityId: dep, date: '2026-12-20', dueDate: '2027-01-10', purpose: 'Equity for the Valley Grove construction start', total: usd(500000) });
     issueCapitalCall(s, jordan, { callId: c1.id });
     // Waterfall terms for the vehicle: 8% preferred return, capital back, then 20% to the sponsor. Entered by a person; fictional.
+    // Cash forecast settings (fictional): minimum cash for three entities and one planned payment. Nothing posts.
+    setCashMinimum(s, riley, { entityId: 'E-GENEVA', minimum: usd(250000) }); setCashMinimum(s, riley, { entityId: 'E-FREEDOM', minimum: usd(500000) }); setCashMinimum(s, riley, { entityId: 'E-VG', minimum: usd(250000) });
+    addCashPlanItem(s, avery, { entityId: 'E-GENEVA', date: '2027-04-15', direction: 'out', amount: usd(185000), description: 'Roof section replacement, building A (fictional)' });
     setWaterfallTerms(s, riley, { entityId: dep, active: true, prefRateBps: 800, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: sponsor, note: 'Fictional terms for the demonstration' });
     proposeDistribution(s, riley, { entityId: dep, date: '2026-12-28', kind: 'waterfall', total: usd(120000), memo: 'Fourth-quarter distribution of operating cash' }); }
 

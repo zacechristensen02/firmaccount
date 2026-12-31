@@ -79,6 +79,8 @@ export const COLLECTIONS: Collection[] = [
   { key: 'leaseBillings', table: 'lease_billings', frozen: true },
   { key: 'operatingBudgets', table: 'operating_budgets', children: [{ field: 'lines', table: 'operating_budget_lines', fk: 'budget_id', mode: 'replace' }] },
   { key: 'varianceNotes', table: 'variance_notes' },
+  { key: 'cashPlanItems', table: 'cash_plan_items' },
+  { key: 'cashMinimums', table: 'cash_minimums' },
   { key: 'camReconciliations', table: 'cam_reconciliations', children: [{ field: 'lines', table: 'cam_lines', fk: 'reconciliation_id', mode: 'replace' }] },
   { key: 'receipts', table: 'receipts', children: [{ field: 'applications', table: 'receipt_applications', fk: 'receipt_id', mode: 'append' }] },
   { key: 'bankTxns', table: 'bank_transactions' },
