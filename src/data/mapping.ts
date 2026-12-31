@@ -47,6 +47,7 @@ export const COLLECTIONS: Collection[] = [
     // `reversedById` is derived from the reversing entry's reverses_id, so the original row is never touched.
     toRow: (o) => { const { source, reversedById: _derived, ...rest } = o; return { ...rest, sourceType: source.type, sourceId: source.id ?? null }; },
     fromRow: (o) => { const { sourceType, sourceId, status: _status, ...rest } = o; return { ...rest, source: sourceId ? { type: sourceType, id: sourceId } : { type: sourceType } }; } },
+  { key: 'accrualWorksheets', table: 'accrual_worksheets', children: [{ field: 'lines', table: 'accrual_lines', fk: 'worksheet_id', mode: 'replace' }] },
   { key: 'bills', table: 'bills', children: [{ field: 'lines', table: 'bill_lines', fk: 'bill_id', mode: 'append' }, { field: 'approvals', table: 'bill_approvals', fk: 'bill_id', mode: 'replace' }] },
   { key: 'bankAccounts', table: 'bank_accounts' },
   { key: 'payments', table: 'payments' },

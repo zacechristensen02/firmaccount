@@ -11,6 +11,7 @@ import { Banking, Reconciliation } from './pages/banking';
 import { BudgetTransfers, Buyout, PotentialChanges } from './pages/commit';
 import { Dashboard } from './pages/dashboard';
 import { CashForecast } from './pages/forecast';
+import { MonthEndAccruals } from './pages/accruals';
 import { Budgets, ChangeOrders, Contracts, JobCosting, Projects } from './pages/development';
 import { Draws, Forecasting, Retainage } from './pages/phase2';
 import { CapitalizedInterest, FixedAssets, PlaceInService, RecurringEntries, YearEndClose } from './pages/phase3';
@@ -24,7 +25,7 @@ import { Statements } from './pages/reports';
 const PAGES: Record<string, () => ReactNode> = {
   dashboard: () => <Dashboard />, tasks: () => <Tasks />, notifications: () => <Notifications />, assistant: () => <Assistant />,
   gl: () => <GeneralLedger />, coa: () => <ChartOfAccounts />, journal: () => <JournalEntries />, 'ap-inbox': () => <Payables />, ar: () => <Receivables />,
-  banking: () => <Banking />, reconciliation: () => <Reconciliation />, close: () => <div className="grid"><MonthEndClose /><YearEndClose /></div>, 'fixed-assets': () => <FixedAssets />, compliance: () => <VendorCompliance />, 'potential-changes': () => <PotentialChanges />, 'budget-transfers': () => <BudgetTransfers />, buyout: () => <Buyout />, 'cash-forecast': () => <CashForecast />, 'vendor-1099': () => <Vendor1099 />, recurring: () => <RecurringEntries />,
+  banking: () => <Banking />, reconciliation: () => <Reconciliation />, close: () => <div className="grid"><MonthEndClose /><YearEndClose /></div>, 'fixed-assets': () => <FixedAssets />, compliance: () => <VendorCompliance />, 'potential-changes': () => <PotentialChanges />, 'budget-transfers': () => <BudgetTransfers />, buyout: () => <Buyout />, 'cash-forecast': () => <CashForecast />, accruals: () => <MonthEndAccruals />, 'vendor-1099': () => <Vendor1099 />, recurring: () => <RecurringEntries />,
   'cap-interest': () => <CapitalizedInterest />, 'in-service': () => <PlaceInService />,
   projects: () => <Projects />, budgets: () => <Budgets />, bva: () => <Budgets />, forecasting: () => <Forecasting />, 'job-costing': () => <JobCosting />,
   contracts: () => <Contracts />, 'purchase-orders': () => <Contracts only="po" />, 'change-orders': () => <ChangeOrders />, retainage: () => <Retainage />, draws: () => <Draws />,

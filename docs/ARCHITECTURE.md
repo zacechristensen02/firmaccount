@@ -158,6 +158,17 @@ come, with and without open potential change orders) and `sourcesAndUses` (to da
 tie-outs) are read-only functions over the same figures and save nothing. A cleared spread is kept as an emptied `mode: 'default'` record rather than deleted, because
 the database layer saves changes by comparing records and has no delete path.
 
+
+## Month-end accruals (`domain/accruals.ts`)
+
+An `AccrualWorksheet` per project and month holds lines of earned (percent complete × contract line, or an entered value)
+less billed through month-end. `saveAccrual` and `submitAccrual` only write the worksheet. `approveAccrual` re-checks that
+billing has not moved since the save, then calls `postEntry` (source `accrual`, dated month-end: Dr 1510 by cost code, Cr
+2100) and `postAutoReversal` (first day of the next month) in the same atomic command. `voidAccrual` posts the opposite of
+both entries on the same dates and marks the worksheet voided; nothing is edited or deleted. Because both entries exist as
+soon as the accrual is approved, undated reports (`budgetReport`, the forecast) net to zero and dated statements show the
+accrual at month-end. `accrualRegister` computes what is outstanding at a date and ties it to the entries' effect on 2100.
+
 ## Authorization
 
 `core.ts` — every domain operation calls `assertAccess(user, entityId)` and `assertRole(user, action, ...roles)` before
@@ -204,7 +215,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-55 tables in twelve files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+57 tables in thirteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 213 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 228 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests and 22 cash forecast tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests and 15 month-end accrual tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -392,8 +392,56 @@ Assumptions and limits of the projection, as built:
   the months they use have passed.
 - One construction loan per project is projected. No draw timing, lender fees, or equity calls by investor.
 
+## Month-end accruals (branch `month-end-accruals`)
+
+Steps 1–3 are built; steps 4–5 are not started. Accruals follow general accounting practice and **have not been reviewed
+by a CPA**; no claim of GAAP or tax compliance is made. Percent complete is entered by a person; the system does not
+estimate it.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Accrual worksheet | **Done** | Accounting → Month-End Accruals → Worksheet |
+| 2. Approval, posting with automatic reversal, voiding | **Done** | same page |
+| 3. Accrual register and tie-out | **Done** | Accounting → Month-End Accruals → Register |
+| 4. Suggested percent complete (from the monthly spread and invoices in approval; a person saves) | **Planned** | — |
+| 5. Accrued-versus-billed true-up report and a close checklist item | **Planned** | — |
+
+- **Worksheet.** One per project and month. Every executed contract line is listed with its scheduled value (including
+  approved change orders), what has been billed through month-end (posted bills dated on or before it, less approved
+  credits) and invoices still in approval. A project manager, accountant or controller enters percent complete or the value
+  of work in place; the accrual is that value less billed, never below zero. Work in place above the contract line is
+  refused. Cost not under a contract can be added with a description and an amount. Saving and submitting post nothing.
+- **Approval and posting.** A controller or executive who did not prepare or submit it approves. Approval posts one entry
+  dated the last day of the month (debit Construction in Progress by cost code, credit Accrued Liabilities) and its reversal
+  dated the first day of the next month, both or neither. It is refused if the month is closed, or if billing or the contract
+  value has changed since the worksheet was saved; in that case it is sent back and saved again, never recalculated silently.
+- **Voiding.** A posted accrual is never edited. A controller voids it with a reason, which posts reversing entries on the
+  same two dates; the worksheet and all four entries stay on file and a new worksheet can be prepared. Accrual entries
+  cannot be reversed from the Journal Entries page.
+- **Register.** Every worksheet with its status, entries and dates; the amount outstanding at any as-of date ties to what
+  those entries put on Accrued Liabilities. It lists projects with unbilled contract value and no worksheet for the month
+  (a reminder, not a block on closing) and flags a posted accrual when billing dated in its month is posted afterwards.
+- Five new commands (89 in total), in demo mode and database mode; migration 0013 (2 tables, 57 in total). The database
+  refuses changes to a posted worksheet or its lines, a second live worksheet for the same project and month, an approver
+  who prepared it, a line whose accrual is not earned less billed, and an accrual entry that differs from the worksheet total.
+- Tests (15): accrual equals earned less billed; posting dates, accounts and balance; the preparer cannot approve; a closed
+  month and changed billing are refused; voiding nets every month to zero; the register ties on every date; the job cost
+  report, forecast and in-balance test are unchanged; all existing tie-outs and the cash flow check are still zero; plus the
+  server and database path.
+- Demo figures moved: none. The demo has December's Payson worksheet ($929,350) submitted and waiting for the controller;
+  nothing is posted until it is approved.
+
+Limits, as built:
+- Because the reversal posts together with the accrual, reports that are not dated (job cost, budget, forecast, in-balance
+  test) never show the accrual. It shows on the balance sheet and trial balance dated at month-end.
+- Projects with cost already placed in service are refused; accrue those with a journal entry.
+- One accrued-liabilities account (2100) and one construction-in-progress account (1510) are used. No accrual of retainage,
+  no accruals for operating properties, no automatic percent complete.
+- A bill dated in the month and posted after the accrual is flagged on the register, not corrected automatically.
+
 ## Planned (not started)
 
+Month-end accruals remainder: suggested percent complete, accrued-versus-billed true-up report, close checklist item (steps 4–5).
 Loan and cash forecast remainder: payment lag, rate scenarios, lender holdbacks and per-line lender budgets, PDF or Excel output.
 Phase 2 remainder: lender draw templates, purchase-order matching, payment lag and charted curves in the cash forecast.
 Phase 3 remainder: cash-basis reporting, non-calendar fiscal years, close checklist, noncontrolling interests.

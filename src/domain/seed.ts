@@ -7,6 +7,7 @@ import { createCustomer, createInvoice, receivePayment } from './ar';
 import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
 import { approveBudgetTransfer, convertPotential, markBoughtOut, proposeBudgetTransfer, raisePotential } from './commitments';
 import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
+import { saveAccrual, submitAccrual } from './accruals';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -354,6 +355,14 @@ export function seedState(): State {
   // Depreciation is run month by month for July–October. November is left for a person to review and post.
   for (const period of ['2026-07', '2026-08', '2026-09', '2026-10']) for (const e of ['E-GENEVA', 'E-FREEDOM'])
     postDepreciation(s, riley, { entityId: e, period, expectedTotal: depreciationPreview(s, e, period).total });
+
+  // Month-end accrual: December's worksheet for Payson, prepared and submitted by the project manager, waiting for the
+  // controller. Nothing is posted until it is approved, so the demo ledger is unchanged.
+  const dec = saveAccrual(s, morgan, { projectId: payson, period: '2026-12', lines: [
+    { contractId: gc, costCodeId: cc('04-300'), pctBps: 6200 }, { contractId: gc, costCodeId: cc('04-200'), pctBps: 8800 },
+    { contractId: gc, costCodeId: cc('03-100'), earned: usd(1190000) }, { contractId: pArch, costCodeId: cc('02-100'), pctBps: 8000 },
+    { costCodeId: cc('08-200'), amount: usd(4200), description: 'December counsel time, not yet invoiced' }] });
+  submitAccrual(s, morgan, { worksheetId: dec.id });
 
   for (const e of s.entities) closePeriod(s, riley, e.id, '2026-10');
   return s;

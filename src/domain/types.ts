@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -237,6 +237,19 @@ export interface ApprovalTier { upTo: Cents | null; roles: Role[]; label: string
 export interface AuditEvent { seq: number; at: string; userId: ID; action: string; entityId?: ID; ref?: string; detail: string; prevHash: string; hash: string }
 export interface AiLogEntry { id: ID; at: string; agent: string; subject: string; recommendation: string; confidence: number; outcome: 'pending' | 'accepted' | 'modified' | 'rejected' | 'info' }
 
+/** One line of a month-end accrual: work done on a contract line (or other cost) that has not been billed yet. */
+export interface AccrualLine {
+  costCodeId: ID; /** absent for cost that is not under a contract */ contractId?: ID; description?: string;
+  /** contract line plus approved change orders when saved; 0 when there is no contract */ scheduled: Cents; /** percent complete entered, in basis points */ pctBps?: number;
+  /** value of work in place at month-end */ earned: Cents; /** posted bills dated on or before month-end, less approved credits */ billed: Cents; /** earned − billed, never below zero */ amount: Cents;
+}
+/** A project's accrual for one month. Posting it debits Construction in Progress and credits Accrued Liabilities at month-end, and reverses that on the first day of the next month. */
+export interface AccrualWorksheet {
+  id: ID; projectId: ID; entityId: ID; period: string; status: 'draft' | 'submitted' | 'posted' | 'voided'; lines: AccrualLine[]; total: Cents;
+  preparedBy: ID; preparedAt: string; submittedBy?: ID; submittedAt?: string; /** why it was sent back, until it is submitted again */ returnNote?: string;
+  approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
+  voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
+}
 export interface State {
   version: number; seq: Record<string, number>;
   users: User[]; currentUserId: ID;
@@ -252,7 +265,7 @@ export interface State {
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
-  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[];
+  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

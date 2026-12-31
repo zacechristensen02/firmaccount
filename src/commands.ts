@@ -7,6 +7,7 @@ import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, i
 import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { clearSpread, saveSpread, setCommittedEquity, setFundingRule } from './domain/cashForecast';
+import { approveAccrual, returnAccrual, saveAccrual, submitAccrual, voidAccrual } from './domain/accruals';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
@@ -124,6 +125,11 @@ export const COMMANDS: Record<string, Command> = {
   'pco.update': { shape: { potentialId: 's', amount: 'i', likelihood: 's', description: 's', contractId: 's?' }, run: (s, a, i) => updatePotential(s, a, i as any) },
   'pco.convert': { shape: { potentialId: 's', number: 's', date: 's', amount: 'i?', contractId: 's?' }, run: (s, a, i) => convertPotential(s, a, i as any) },
   'pco.drop': { shape: { potentialId: 's', reason: 's' }, run: (s, a, i) => dropPotential(s, a, i as any) },
+  'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },
+  'accrual.submit': { shape: { worksheetId: 's' }, run: (s, a, i) => submitAccrual(s, a, i as any) },
+  'accrual.return': { shape: { worksheetId: 's', reason: 's' }, run: (s, a, i) => returnAccrual(s, a, i as any) },
+  'accrual.approve': { shape: { worksheetId: 's' }, run: (s, a, i) => approveAccrual(s, a, i as any) },
+  'accrual.void': { shape: { worksheetId: 's', reason: 's' }, run: (s, a, i) => voidAccrual(s, a, i as any) },
   'budget.transfer': { shape: { projectId: 's', fromCostCodeId: 's', toCostCodeId: 's', amount: 'i', date: 's', reason: 's' }, run: (s, a, i) => proposeBudgetTransfer(s, a, i as any) },
   'budget.approveTransfer': { shape: { transferId: 's' }, run: (s, a, i) => approveBudgetTransfer(s, a, i as any) },
   'budget.rejectTransfer': { shape: { transferId: 's', reason: 's' }, run: (s, a, i) => rejectBudgetTransfer(s, a, i as any) },
