@@ -8,6 +8,7 @@ import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankRevi
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { clearSpread, saveSpread, setCommittedEquity, setForecastHoldback, setFundingRule, setPaymentLag } from './domain/cashForecast';
 import { receiveOnPo } from './domain/purchaseOrders';
+import { approveCam, billMonth, createLease, discardCam, endLease, prepareCam } from './domain/leases';
 import { recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from './domain/debt';
 import { createCapitalCall, createInvestor, decideDistribution, issueCapitalCall, payDistribution, proposeDistribution, receiveCapital, setCommitment, voidCapitalCall, voidDistribution } from './domain/equity';
 import { importAccounts, importBudget, importOpeningBalances } from './domain/imports';
@@ -138,6 +139,12 @@ export const COMMANDS: Record<string, Command> = {
   'import.accounts': { shape: { entityId: 's', rows: 'a' }, run: (s, a, i) => importAccounts(s, a, i as any) },
   'import.openingBalances': { shape: { entityId: 's', date: 's', rows: 'a', memo: 's?' }, run: (s, a, i) => importOpeningBalances(s, a, i as any) },
   'import.budget': { shape: { projectId: 's', rows: 'a' }, run: (s, a, i) => importBudget(s, a, i as any) },
+  'lease.create': { shape: { customerId: 's', suite: 's', sf: 'i', startDate: 's', endDate: 's', baseRent: 'i', escalationBps: 'i', freeRentMonths: 'i', recovery: 's', proRataBps: 'i?', camEstimate: 'i', securityDeposit: 'i', note: 's?' }, run: (s, a, i) => createLease(s, a, i as any) },
+  'lease.end': { shape: { leaseId: 's', endDate: 's', reason: 's' }, run: (s, a, i) => endLease(s, a, i as any) },
+  'lease.billMonth': { shape: { propertyId: 's', period: 's' }, run: (s, a, i) => billMonth(s, a, i as any) },
+  'cam.prepare': { shape: { propertyId: 's', fromDate: 's', toDate: 's', accounts: 'a?' }, run: (s, a, i) => prepareCam(s, a, i as any) },
+  'cam.approve': { shape: { reconciliationId: 's', date: 's' }, run: (s, a, i) => approveCam(s, a, i as any) },
+  'cam.discard': { shape: { reconciliationId: 's' }, run: (s, a, i) => discardCam(s, a, i as any) },
   'loan.setTerms': { shape: { loanId: 's', amortMonths: 'i', scheduleStart: 's', payment: 'i?' }, run: (s, a, i) => setLoanTerms(s, a, i as any) },
   'loan.recordPayment': { shape: { loanId: 's', dueDate: 's', date: 's', bankAccountId: 's' }, run: (s, a, i) => recordLoanPayment(s, a, i as any) },
   'loan.voidPayment': { shape: { paymentId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidLoanPayment(s, a, i as any) },

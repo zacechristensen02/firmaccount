@@ -253,6 +253,21 @@ export interface AccrualWorksheet {
   approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
   voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
 }
+/** A tenant's lease of a suite: term, rent and how operating expenses are recovered. */
+export interface Lease {
+  id: ID; customerId: ID; entityId: ID; propertyId: ID; suite: string; sf: number; startDate: ISODate; endDate: ISODate;
+  /** monthly base rent in the first lease year */ baseRent: Cents; /** yearly increase on each anniversary, in basis points */ escalationBps: number; /** months from the start with no base rent */ freeRentMonths: number;
+  /** nnn: the tenant pays its share of recoverable operating expenses; gross: it does not */ recovery: 'nnn' | 'gross'; /** the tenant's share of recoverable expenses, in basis points */ proRataBps: number; /** monthly estimate billed toward that share */ camEstimate: Cents;
+  securityDeposit: Cents; note?: string; status: 'active' | 'ended'; createdBy: ID; createdAt: string; endedBy?: ID; endReason?: string;
+}
+/** One month billed on a lease: the link between the lease and the invoice that was created for it. */
+export interface LeaseBilling { id: ID; leaseId: ID; entityId: ID; period: string; invoiceId: ID; baseRent: Cents; cam: Cents; /** reconciliation credit used against this month's estimate */ creditApplied: Cents; billedBy: ID }
+export interface CamLine { leaseId: ID; customerId: ID; proRataBps: number; occupiedDays: number; /** the tenant's share of the pool for the days it occupied */ share: Cents; /** estimates billed in the period */ billed: Cents; /** share − billed: positive is owed by the tenant, negative is a credit to it */ balance: Cents; /** the invoice raised for a balance owed */ invoiceId?: ID; /** credit not yet used against later billing */ creditRemaining: Cents }
+/** Year-end (or period-end) comparison of what recoverable expenses actually cost with what tenants were billed in estimates. */
+export interface CamReconciliation {
+  id: ID; propertyId: ID; entityId: ID; fromDate: ISODate; toDate: ISODate; /** expense accounts treated as recoverable */ accounts: string[]; /** their total for the period, from the ledger */ pool: Cents; lines: CamLine[];
+  status: 'draft' | 'approved' | 'discarded'; preparedBy: ID; preparedAt: string; approvedBy?: ID; approvedAt?: string;
+}
 /** A scheduled loan payment recorded as paid: Dr Interest Expense and the loan, Cr cash. Simulated: no money moves. */
 export interface LoanPayment {
   id: ID; loanId: ID; entityId: ID; dueDate: ISODate; date: ISODate; interest: Cents; principal: Cents; amount: Cents; bankAccountId: ID; jeId: ID; recordedBy: ID; simulated: true;
@@ -311,6 +326,7 @@ export interface State {
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
+  leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
   investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[];
   approvalTiers: ApprovalTier[];

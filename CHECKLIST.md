@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 274 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 282 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 17 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 25 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,8 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; part B (debt) follows below. Not started:
-leases and CAM/NNN reconciliation, operating budgets, waterfalls, portfolio forecasting, saved reports.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt) and C (leases and CAM) follow below. Not started: operating budgets, waterfalls, portfolio forecasting, saved reports.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -615,13 +614,57 @@ Limits, as built:
   compliance certificate.
 - Construction loans get covenants but not a repayment schedule.
 
+## Phase 4, part C — leases and CAM (branch `phase-4`)
+
+Steps 1–3 are built. Lease terms are what a person entered, not a reading of the lease document; rent and recoveries
+follow common practice and **have not been reviewed by a CPA or counsel**.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Leases and rent roll | **Done** | Real Estate → Leases; Rent Roll |
+| 2. Billing a month from leases | **Done** (invoices are not sent to tenants) | Real Estate → Leases → Bill a month |
+| 3. CAM / NNN reconciliation | **Done** (one pool, one fixed share) | Real Estate → CAM and NNN Reconciliation |
+
+- **Leases.** Suite, area, term, first-year base rent, a yearly percentage increase on the anniversary, free-rent months,
+  NNN or gross, share of expenses (defaults to suite area over building area), monthly estimate and deposit. A lease cannot
+  reuse a suite for the same dates, and leases cannot add up to more than the building or more than 100% of expenses.
+  Terms are not edited: a lease is ended early with a reason and a new one recorded. Recording a lease posts nothing.
+- **Rent roll.** Leases in force on the as-of date with the rent in effect that month, rent per square foot, next increase,
+  occupancy, and weighted lease term remaining.
+- **Billing a month.** For a property and month, one invoice per lease for base rent and the expense estimate, by the day
+  in a first or last part-month. All created together or none. A lease is billed once per month, and a tenant already
+  invoiced for rent that month by hand is skipped.
+- **Reconciliation.** For a period of up to a year: recoverable expenses from the ledger on chosen expense accounts, each
+  NNN tenant's share (pool × share × days occupied), less the estimates billed. Accounting prepares a draft; a controller
+  who did not prepare it approves. Approval invoices each tenant that owes; a credit is carried and comes off that tenant's
+  next estimates until used. A draft is refused if expenses, billing or leases changed after it was prepared.
+- Six new commands (120 in total), in demo mode and database mode; migration 0018 (4 tables, 74 in total). The database
+  keeps lease terms from being edited, a lease from being billed twice for a month, the billing equal to its invoice, an
+  approved reconciliation fixed, and the preparer from approving.
+- Tests (8): rent steps, free rent and part months; rent roll totals; lease limits; billing once and skipping hand-invoiced
+  months; reconciliation arithmetic, approval, credits applied to later billing, staleness; plus the server and database
+  path. All existing tie-outs are still zero.
+- Demo figures moved: none. Each of the five tenants now has a lease matching the rent already invoiced, and Geneva has a
+  draft reconciliation for July to December 2026 (expenses $233,700; Northwind owes $10,266.93, Cobalt $1,770.96, Alpine is
+  due a credit of $8,737.89). Nothing is posted until January is billed or the reconciliation is approved.
+
+Limits, as built:
+- One yearly percentage increase; no fixed steps, CPI increases, percentage rent, options, TI allowances or straight-line
+  rent. One expense pool and one fixed share per tenant; no base year or expense stop, caps, gross-up for vacancy,
+  administrative fee, or separate tax and insurance pools.
+- Expenses are taken for the whole entity, so reconciliation works for an entity that owns one property.
+- A credit is not posted when the reconciliation is approved; it lowers revenue when it comes off later estimates. An
+  approved reconciliation cannot be reversed from the page.
+- The security deposit is a recorded term; receiving or refunding it is a journal entry. No late fees. No invoice delivery.
+- Operating expense budgets are not built yet.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 remainder: leases, CAM/NNN reconciliation, operating expense budgets, waterfalls and
+Phase 4 remainder: operating expense budgets, waterfalls and
 preferred returns, capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,

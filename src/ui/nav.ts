@@ -42,10 +42,10 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'Properties', items: [
     { id: 'portfolio', label: 'Property Portfolio', status: 'partial', note: 'Property list with book value vs. estimated market value and NOI. Read-only.' },
     { id: 'tenants', label: 'Tenants', status: 'partial', note: 'Tenants are AR customers linked to a property.' },
-    { id: 'leases', label: 'Leases', status: 'planned', note: 'Phase 4: lease abstracts, escalations, free rent, TI allowances.' },
-    { id: 'rent-roll', label: 'Rent Roll', status: 'partial', note: 'Derived from tenant records and open invoices. Read-only.' },
+    { id: 'leases', label: 'Leases', status: 'live', note: 'A lease per tenant: suite, area, term, base rent with a yearly increase, free rent, NNN or gross, share of expenses, monthly estimate, deposit. Billing a month creates that month\'s invoices from the leases, once per lease. Terms are ended, not edited. Not modeled: base years, caps, gross-ups, percentage rent, TI allowances, straight-line rent. Invoices are not sent to tenants.' },
+    { id: 'rent-roll', label: 'Rent Roll', status: 'live', note: 'Leases in force on the as-of date with the rent in effect, rent per square foot, next increase, occupancy and weighted lease term. Read-only, from the lease records.' },
     { id: 'opex', label: 'Operating Expenses', status: 'planned', note: 'Phase 4. Operating expenses are visible today in the income statement by entity.' },
-    { id: 'cam', label: 'CAM and NNN Reconciliation', status: 'planned', note: 'Phase 4.' },
+    { id: 'cam', label: 'CAM and NNN Reconciliation', status: 'live', note: 'Recoverable expenses from the ledger against the estimates billed, by tenant share and days occupied. A controller who did not prepare it approves; tenants who owe are invoiced and credits come off later estimates. One pool and one fixed share per tenant; no base years, caps, gross-up or administrative fee; an entity with one property only.' },
   ] },
   { group: 'Capital', items: [
     { id: 'debt', label: 'Debt Management', status: 'simulated', note: 'Loan list with ledger balances, availability, maturities and run-rate coverage. For permanent loans: repayment terms, an amortization schedule with the balloon at maturity, and recording scheduled payments (posts to the ledger; no money moves). Covenants with a live calculation and saved test results. The schedule is a calculation, not the lender\'s statement, and covenant figures use management definitions, not the loan agreement\'s. A loan-in-balance test for construction loans is on Cash Forecast.' },

@@ -7,6 +7,8 @@ import { user } from '../src/domain/core';
 import { capitalAccounts, createCapitalCall, createInvestor, decideDistribution, entityStakes, equityTieOut, issueCapitalCall, payDistribution, proRataCall, proposeDistribution, receiveCapital, setCommitment, unrestrictedCash, voidCapitalCall, voidDistribution } from '../src/domain/equity';
 import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants, loanSchedule, monthInterest, recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from '../src/domain/debt';
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
+import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
+import { runCommand } from '../src/commands';
 import { loanBalance } from '../src/domain/metrics';
 import { controlChecks } from '../src/domain/metrics';
 import { usd } from '../src/domain/money';
@@ -193,6 +195,87 @@ describe('covenants', () => {
   });
 });
 
+// ---------------------------------------------------------------- Part C: leases and CAM
+describe('leases and the rent roll', () => {
+  const L = (n: string, st: State = s) => st.leases.find((l) => st.customers.find((c) => c.id === l.customerId)!.name.startsWith(n))!;
+  it('rent steps up on each anniversary, is nothing during free rent, and is by the day in a part month', () => {
+    const l = L('Northwind'); expect(l).toMatchObject({ baseRent: usd(92000), escalationBps: 300, proRataBps: 5189, sf: 110000 });
+    expect(baseRentFor(l, '2026-07')).toBe(usd(92000)); expect(baseRentFor(l, '2027-06')).toBe(usd(92000)); expect(baseRentFor(l, '2027-07')).toBe(usd(94760)); expect(baseRentFor(l, '2028-07')).toBe(usd(97602.8));
+    expect(baseRentFor(l, '2026-06')).toBe(0); expect(baseRentFor(l, '2031-06')).toBe(0); expect(baseRentFor(l, '2031-05')).toBe(baseRentFor(l, '2030-07'));
+    const part = { ...l, startDate: '2026-07-16', freeRentMonths: 0 }; expect(baseRentFor(part, '2026-07')).toBe(Math.round((usd(92000) * 16) / 31));
+    const free = { ...l, freeRentMonths: 2 }; expect([baseRentFor(free, '2026-07'), baseRentFor(free, '2026-08'), baseRentFor(free, '2026-09')]).toEqual([0, 0, usd(92000)]);
+    expect(camEstimateFor(l, '2026-07')).toBe(usd(18500)); expect(camEstimateFor({ ...l, recovery: 'gross' }, '2026-07')).toBe(0);
+  });
+  it('the rent roll agrees with the tenant records and adds up', () => {
+    const rr = rentRoll(s, s.entities.map((e) => e.id), '2026-12-31');
+    expect(rr).toMatchObject({ leasedSf: 249500, buildingSf: 253500, occupancyBps: 9842, monthlyRent: usd(253000), monthlyCam: usd(49400) }); expect(rr.rows.length).toBe(5);
+    expect(rr.monthlyRent).toBe(s.customers.filter((c) => c.type === 'tenant').reduce((a, c) => a + (c.monthlyRent ?? 0), 0));
+    expect(rr.rows.find((r) => r.tenant.startsWith('Northwind'))!.nextIncrease).toEqual({ date: '2027-07-01', rent: usd(94760) });
+    expect(rentRoll(s, ['E-GENEVA'], '2027-09-15').rows.map((r) => r.lease.suite)).toEqual(['A', 'B']);          // Alpine's lease has ended
+  });
+  it('a lease cannot overlap a suite, exceed the building or 100% of expenses, and its terms are ended, not edited', () => {
+    const a = U('U-AVERY'), cust = s.customers.find((c) => c.name.startsWith('Alpine'))!.id, mk = (o: object) => code(() => createLease(s, a, { customerId: cust, suite: 'D', sf: 1000, startDate: '2027-01-01', endDate: '2028-12-31', baseRent: usd(1000), escalationBps: 0, freeRentMonths: 0, recovery: 'gross', camEstimate: 0, securityDeposit: 0, ...o }));
+    expect(mk({ suite: 'c' })).toBe('suite_taken'); expect(mk({ sf: 1 })).toBe('over_building'); expect(mk({ recovery: 'gross', camEstimate: 5 })).toBe('gross_has_no_cam');
+    expect(mk({ endDate: '2026-12-31' })).toBe('bad_date'); expect(mk({ baseRent: 0 })).toBe('bad_amount'); expect(mk({ startDate: '2027-09-01', sf: 34000, recovery: 'nnn', camEstimate: 100, proRataBps: 1603 })).toBe('no error');   // after Alpine's lease ends
+    expect(code(() => endLease(s, a, { leaseId: L('Cobalt').id, endDate: '2027-06-30', reason: 'x' }))).toBe('forbidden_role');
+    endLease(s, U('U-RILEY'), { leaseId: L('Cobalt').id, endDate: '2027-06-30', reason: 'Early termination agreed' });
+    expect(L('Cobalt')).toMatchObject({ status: 'ended', endDate: '2027-06-30' }); expect(s.customers.find((c) => c.name.startsWith('Cobalt'))!.leaseEnd).toBe('2027-06-30');
+    expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+});
+
+describe('billing a month from leases', () => {
+  it('creates one invoice per lease for rent and the estimate, once, and skips months invoiced by hand', () => {
+    expect(billingPreview(s, 'PROP-GENEVA', '2026-12')).toMatchObject({ count: 0, toBill: 0 }); expect(billingPreview(s, 'PROP-GENEVA', '2026-12').rows.every((r) => r.status === 'invoiced_by_hand')).toBe(true);
+    expect(code(() => billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2026-12' }))).toBe('nothing_to_bill');
+    const pv = billingPreview(s, 'PROP-GENEVA', '2027-01'); expect(pv).toMatchObject({ count: 3, toBill: usd(229900) });
+    const ar = gl('E-GENEVA', '1200'), n = s.arInvoices.length, out = billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2027-01' });
+    expect(out.length).toBe(3); expect(s.arInvoices.length).toBe(n + 3); expect(gl('E-GENEVA', '1200')).toBe(ar + usd(229900));
+    const inv = s.arInvoices.find((i) => i.id === out[0].invoiceId)!; expect(inv).toMatchObject({ date: '2027-01-01', dueDate: '2027-01-10', total: usd(110500) }); expect(inv.lines.map((l) => [l.accountNumber, l.amount])).toEqual([['4000', usd(92000)], ['4100', usd(18500)]]);
+    expect(code(() => billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2027-01' }))).toBe('nothing_to_bill'); expect(code(() => billMonth(s, U('U-MORGAN'), { propertyId: 'PROP-GENEVA', period: '2027-02' }))).toBe('forbidden_role');
+    expect(billingPreview(s, 'PROP-GENEVA', '2027-07').toBill).toBe(usd(235452.5));                              // after the July increases
+    zero();
+  });
+});
+
+describe('CAM and NNN reconciliation', () => {
+  const draft = (st: State = s) => st.camReconciliations.find((r) => r.status === 'draft')!;
+  it('each tenant\'s share is the pool times its percentage for the days it occupied, less the estimates billed', () => {
+    const r = draft(), pool = recoverablePool(s, 'E-GENEVA', '2026-07-01', '2026-12-31', r.accounts);
+    expect(r.pool).toBe(usd(233700)); expect(pool.reduce((a, x) => a + x.amount, 0)).toBe(r.pool);
+    const is = incomeStatement(s, ['E-GENEVA'], '2026-07-01', '2026-12-31'); expect(r.pool).toBe(is.expenses.filter((e) => r.accounts.includes(e.number)).reduce((a, e) => a + e.net, 0));
+    expect(r.lines.map((l) => [l.proRataBps, l.occupiedDays, l.share, l.billed, l.balance])).toEqual([[5189, 184, usd(121266.93), usd(111000), usd(10266.93)], [3208, 184, usd(74970.96), usd(73200), usd(1770.96)], [1603, 184, usd(37462.11), usd(46200), -usd(8737.89)]]);
+    for (const l of r.lines) { expect(l.share).toBe(Math.round((r.pool * l.proRataBps) / 10000)); expect(l.balance).toBe(l.share - l.billed); }
+    expect(JSON.stringify(s.journal.length)).toBe(JSON.stringify(base.journal.length));
+  });
+  it('approval invoices tenants who owe and carries credits forward; the preparer cannot approve; a stale draft is refused', () => {
+    const r = draft(), n = s.arInvoices.length;
+    expect(code(() => approveCam(s, U('U-AVERY'), { reconciliationId: r.id, date: '2026-12-31' }))).toBe('forbidden_role');
+    const own = prepareCam(s, U('U-RILEY'), { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31' }); expect(r.status).toBe('discarded');
+    expect(code(() => approveCam(s, U('U-RILEY'), { reconciliationId: own.id, date: '2026-12-31' }))).toBe('self_approval');
+    const mine = prepareCam(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31' }); expect(own.status).toBe('discarded');
+    expect(code(() => approveCam(s, U('U-RILEY'), { reconciliationId: mine.id, date: '2026-12-30' }))).toBe('bad_date'); expect(code(() => approveCam(s, U('U-JORDAN'), { reconciliationId: mine.id, date: '2026-12-31' }))).toBe('forbidden_role');
+    const ok = approveCam(s, U('U-RILEY'), { reconciliationId: mine.id, date: '2026-12-31' });
+    expect(ok.status).toBe('approved'); expect(s.arInvoices.length).toBe(n + 2);
+    expect(ok.lines.map((l) => [!!l.invoiceId, l.creditRemaining])).toEqual([[true, 0], [true, 0], [false, usd(8737.89)]]);
+    expect(s.arInvoices.find((i) => i.id === ok.lines[0].invoiceId)).toMatchObject({ total: usd(10266.93), date: '2026-12-31' });
+    expect(code(() => prepareCam(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', fromDate: '2026-10-01', toDate: '2027-03-31' }))).toBe('already_reconciled');
+    // the credit comes off Alpine's next estimates until it is used up; the true-up invoices are not counted as estimates
+    billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2027-01' }); billMonth(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', period: '2027-02' });
+    const alpine = s.leaseBillings.filter((b) => b.leaseId === ok.lines[2].leaseId); expect(alpine.map((b) => [b.cam, b.creditApplied])).toEqual([[0, usd(7700)], [usd(6662.11), usd(1037.89)]]); expect(ok.lines[2].creditRemaining).toBe(0);
+    expect(s.arInvoices.find((i) => i.id === alpine[0].invoiceId)!.lines.map((l) => l.accountNumber)).toEqual(['4000']);
+    const next = prepareCam(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', fromDate: '2027-01-01', toDate: '2027-02-28' }); expect(next.lines[2].billed).toBe(usd(15400));   // credit used counts as billed
+    zero();
+  });
+  it('a draft goes stale when an expense is posted in the period', () => {
+    const r = draft(); expect(camStale(s, r)).toBe(false);
+    runCommand(s, U('U-RILEY'), 'journal.postManual', { entityId: 'E-GENEVA', date: '2026-12-30', memo: 'Snow removal accrual', lines: [{ accountNumber: '6100', debit: usd(1800) }, { accountNumber: '2100', credit: usd(1800) }] });
+    expect(camStale(s, r)).toBe(true); expect(code(() => approveCam(s, U('U-RILEY'), { reconciliationId: r.id, date: '2026-12-31' }))).toBe('stale');
+    expect(prepareCam(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31' }).pool).toBe(usd(235500));
+    expect(code(() => prepareCam(s, U('U-AVERY'), { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31', accounts: ['4000'] }))).toBe('not_expense');
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -204,7 +287,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -238,6 +321,20 @@ describe('investor equity through the server and database', () => {
     await expect(pg.query(`update covenants set threshold = 1 where org_id = $1 and id = $2`, [ORG, liq.id])).rejects.toThrow(/cannot be edited/);
     expect((await run('riley', 'loan.voidPayment', { paymentId: p.id, date: '2027-01-02', reason: 'Wrong account' })).ok).toBe(true);
     st = await readState(db, ORG); expect(st.loanPayments[0]).toMatchObject({ voidReason: 'Wrong account' }); expect(loanSchedule(st, 'LOAN-GENEVA', '2027-01-15').next?.due).toBe('2027-01-01');
+  });
+  it('leases load, a month is billed and a reconciliation approved as commands, and the database guards them', async () => {
+    let st = await readState(db, ORG); expect(st.leases.length).toBe(5); expect(st.camReconciliations[0]).toMatchObject({ status: 'draft', pool: usd(233700), accounts: ['6000', '6100', '6200', '6300', '6400'] });
+    expect((await run('avery', 'lease.billMonth', { propertyId: 'PROP-FREEDOM', period: '2027-01' })).ok).toBe(true);
+    expect((await run('avery', 'lease.billMonth', { propertyId: 'PROP-FREEDOM', period: '2027-01' })).ok).toBe(false);
+    expect((await run('avery', 'cam.approve', { reconciliationId: st.camReconciliations[0].id, date: '2026-12-31' })).ok).toBe(false);
+    expect((await run('riley', 'cam.approve', { reconciliationId: st.camReconciliations[0].id, date: '2026-12-31' })).ok).toBe(true);
+    st = await readState(db, ORG);
+    expect(st.leaseBillings.map((b) => [b.period, b.baseRent + b.cam])).toEqual([['2027-01', usd(32400)], ['2027-01', usd(40100)]]);
+    expect(st.camReconciliations[0]).toMatchObject({ status: 'approved', approvedBy: 'U-RILEY' }); expect(st.camReconciliations[0].lines.map((l) => l.creditRemaining)).toEqual([0, 0, usd(8737.89)]);
+    await expect(pg.query(`update leases set base_rent = base_rent + 1 where org_id = $1`, [ORG])).rejects.toThrow(/cannot be edited/);
+    await expect(pg.query(`update lease_billings set cam = 0 where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed or deleted/);
+    await expect(pg.query(`update cam_reconciliations set pool = 1 where org_id = $1 and id = $2`, [ORG, st.camReconciliations[0].id])).rejects.toThrow(/approved and cannot be changed/);
+    await expect(pg.query(`insert into lease_billings (org_id, id, lease_id, entity_id, period, invoice_id, base_rent, cam, credit_applied, billed_by) select org_id, 'LBL-X', lease_id, entity_id, period, invoice_id, base_rent, cam, 0, billed_by from lease_billings where org_id = $1 limit 1`, [ORG])).rejects.toThrow();
   });
   it('the database refuses changes that the engine would never make', async () => {
     const st = await readState(db, ORG), c = call1(st), d = dist1(st);

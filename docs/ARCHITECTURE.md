@@ -177,6 +177,15 @@ account, Cr cash (source `loan_payment`), and refuses out-of-order payments and 
 `checkCovenant` computes a covenant from the books using integer cross-multiplication for the pass test;
 `saveCovenantTest` stores the figures as an append-only snapshot.
 
+## Leases and CAM (`domain/leases.ts`)
+
+A `Lease` is a record of terms; `baseRentFor` and `camEstimateFor` compute a month's charges. `billMonth` calls the ordinary
+`createInvoice` for each lease not yet billed and records a `LeaseBilling` linking lease, month and invoice (the invoice
+tables are unchanged). `prepareCam` reads recoverable expenses from the ledger and saves a draft `CamReconciliation`;
+`approveCam` re-checks it against the books, calls `createInvoice` for tenants that owe and sets `creditRemaining` on
+tenants over-billed, which `billMonth` then nets against later estimates. Field names avoid SQL reserved words
+(`startDate`, `fromDate`) because the row mapping builds column lists without quoting.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -249,7 +258,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-70 tables in seventeen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+74 tables in eighteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

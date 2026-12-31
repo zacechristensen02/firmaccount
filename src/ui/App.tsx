@@ -13,6 +13,7 @@ import { Dashboard } from './pages/dashboard';
 import { CashForecast } from './pages/forecast';
 import { MonthEndAccruals } from './pages/accruals';
 import { DataImport } from './pages/imports';
+import { CamReconciliationPage, LeaseRentRoll, Leases } from './pages/leases';
 import { CapitalCalls, Distributions, EquityContributions, InvestorAccounts } from './pages/equity';
 import { Budgets, ChangeOrders, Contracts, JobCosting, Projects } from './pages/development';
 import { Draws, Forecasting, Retainage } from './pages/phase2';
@@ -27,11 +28,11 @@ import { Statements } from './pages/reports';
 const PAGES: Record<string, () => ReactNode> = {
   dashboard: () => <Dashboard />, tasks: () => <Tasks />, notifications: () => <Notifications />, assistant: () => <Assistant />,
   gl: () => <GeneralLedger />, coa: () => <ChartOfAccounts />, journal: () => <JournalEntries />, 'ap-inbox': () => <Payables />, ar: () => <Receivables />,
-  banking: () => <Banking />, reconciliation: () => <Reconciliation />, close: () => <div className="grid"><MonthEndClose /><YearEndClose /></div>, 'fixed-assets': () => <FixedAssets />, compliance: () => <VendorCompliance />, 'potential-changes': () => <PotentialChanges />, 'budget-transfers': () => <BudgetTransfers />, buyout: () => <Buyout />, 'cash-forecast': () => <CashForecast />, accruals: () => <MonthEndAccruals />, 'data-import': () => <DataImport />, investors: () => <InvestorAccounts />, 'capital-calls': () => <CapitalCalls />, distributions: () => <Distributions />, equity: () => <EquityContributions />, 'vendor-1099': () => <Vendor1099 />, recurring: () => <RecurringEntries />,
+  banking: () => <Banking />, reconciliation: () => <Reconciliation />, close: () => <div className="grid"><MonthEndClose /><YearEndClose /></div>, 'fixed-assets': () => <FixedAssets />, compliance: () => <VendorCompliance />, 'potential-changes': () => <PotentialChanges />, 'budget-transfers': () => <BudgetTransfers />, buyout: () => <Buyout />, 'cash-forecast': () => <CashForecast />, accruals: () => <MonthEndAccruals />, 'data-import': () => <DataImport />, leases: () => <Leases />, cam: () => <CamReconciliationPage />, investors: () => <InvestorAccounts />, 'capital-calls': () => <CapitalCalls />, distributions: () => <Distributions />, equity: () => <EquityContributions />, 'vendor-1099': () => <Vendor1099 />, recurring: () => <RecurringEntries />,
   'cap-interest': () => <CapitalizedInterest />, 'in-service': () => <PlaceInService />,
   projects: () => <Projects />, budgets: () => <Budgets />, bva: () => <Budgets />, forecasting: () => <Forecasting />, 'job-costing': () => <JobCosting />,
   contracts: () => <Contracts />, 'purchase-orders': () => <Contracts only="po" />, 'change-orders': () => <ChangeOrders />, retainage: () => <Retainage />, draws: () => <Draws />,
-  portfolio: () => <Portfolio />, tenants: () => <RentRoll />, 'rent-roll': () => <RentRoll />, debt: () => <Debt />,
+  portfolio: () => <Portfolio />, tenants: () => <RentRoll />, 'rent-roll': () => <LeaseRentRoll />, debt: () => <Debt />,
   statements: () => <Statements />, consolidated: () => <Statements consolidated />,
   entities: () => <AdminEntities />, users: () => <AdminUsers />, workflows: () => <AdminWorkflows />, integrations: () => <AdminIntegrations />, audit: () => <AdminAudit />, 'admin-settings': () => <AdminSettings />,
 };

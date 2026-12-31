@@ -11,6 +11,7 @@ import { saveAccrual, submitAccrual } from './accruals';
 import { receiveOnPo } from './purchaseOrders';
 import { recordStored } from './allocations';
 import { setCovenant, setLoanTerms } from './debt';
+import { createLease, prepareCam } from './leases';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -366,6 +367,14 @@ export function seedState(): State {
   // Depreciation is run month by month for July–October. November is left for a person to review and post.
   for (const period of ['2026-07', '2026-08', '2026-09', '2026-10']) for (const e of ['E-GENEVA', 'E-FREEDOM'])
     postDepreciation(s, riley, { entityId: e, period, expectedTotal: depreciationPreview(s, e, period).total });
+
+  // Phase 4: a lease for each tenant, matching the rent and estimates already invoiced July to December, and a draft
+  // reconciliation for Geneva's first half-year. Leases and a draft post nothing.
+  { const t = (name: string) => s.customers.find((c) => c.name.startsWith(name))!.id;
+    const L = (name: string, suite: string, sf: number, end: string, rent: number, cam: number, esc: number, deposit: number, pr?: number) => createLease(s, avery, { customerId: t(name), suite, sf, startDate: '2026-07-01', endDate: end, baseRent: usd(rent), escalationBps: esc, freeRentMonths: 0, recovery: 'nnn', camEstimate: usd(cam), securityDeposit: usd(deposit), ...(pr ? { proRataBps: pr } : {}) });
+    L('Northwind', 'A', 110000, '2031-05-31', 92000, 18500, 300, 92000); L('Cobalt', 'B', 68000, '2029-02-28', 61000, 12200, 300, 61000); L('Alpine', 'C', 34000, '2027-08-31', 38500, 7700, 250, 38500, 1603);
+    L('Lakeshore', '200', 21000, '2028-11-30', 34000, 6100, 300, 34000); L('Brightpath', '110', 16500, '2030-03-31', 27500, 4900, 300, 27500);
+    prepareCam(s, avery, { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31' }); }
 
   // Phase 4: repayment terms and covenants on the two permanent loans. The payments keep the amounts already on file, the
   // first payment tracked here is January's, and no covenant test has been saved, so nothing is posted.
