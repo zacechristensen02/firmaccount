@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation' | 'capital_receipt' | 'distribution';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -251,6 +251,28 @@ export interface AccrualWorksheet {
   approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
   voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
 }
+/** An outside party that holds an interest in one or more entities. Not a user and not an entity in these books. */
+export interface Investor { id: ID; name: string; kind: 'individual' | 'trust' | 'fund' | 'sponsor'; contact?: string; fictional: true; createdBy: ID; createdAt: string }
+/** One investor's stake in one entity: how much they have committed and their ownership share. */
+export interface EquityCommitment {
+  id: ID; entityId: ID; investorId: ID; committed: Cents; /** share of distributions and earnings, in basis points */ ownershipBps: number; date: ISODate;
+  /** capital already in the ledger before investor records were kept, assigned to this investor by a person; no posting */ openingContributed: Cents; updatedBy: ID; updatedAt: string;
+}
+export interface CapitalCallLine { investorId: ID; amount: Cents; received: Cents }
+/** A request to investors to fund part of their commitments. Posts nothing itself; each receipt against it posts. */
+export interface CapitalCall {
+  id: ID; entityId: ID; number: number; date: ISODate; dueDate: ISODate; purpose: string; total: Cents; lines: CapitalCallLine[];
+  status: 'draft' | 'issued' | 'closed' | 'void'; createdBy: ID; createdAt: string; issuedBy?: ID; issuedAt?: string; voidedBy?: ID; voidReason?: string;
+}
+/** Cash received from an investor against a capital call: Dr cash, Cr Contributed Capital. Simulated: no money moves. */
+export interface CapitalReceipt { id: ID; callId: ID; investorId: ID; entityId: ID; date: ISODate; amount: Cents; bankAccountId: ID; reference: string; jeId: ID; recordedBy: ID; simulated: true }
+export interface DistributionLine { investorId: ID; amount: Cents }
+/** Cash paid out to investors by ownership share: Dr Distributions, Cr cash, posted when it is paid. Simulated: no money moves. */
+export interface Distribution {
+  id: ID; entityId: ID; number: number; date: ISODate; kind: 'return_of_capital' | 'profit'; memo: string; total: Cents; lines: DistributionLine[];
+  status: 'proposed' | 'approved' | 'paid' | 'rejected' | 'void'; proposedBy: ID; proposedAt: string; approvedBy?: ID; approvedAt?: string; decisionNote?: string;
+  paidBy?: ID; paidAt?: string; payDate?: ISODate; bankAccountId?: ID; jeId?: ID; voidedBy?: ID; voidReason?: string; voidJeId?: ID; simulated: true;
+}
 /** Part of a posted bill's cost moved to another entity: the paying entity records a receivable from it, and it records the cost and a payable back. */
 export interface BillAllocation {
   id: ID; billId: ID; lineId: ID; /** the entity that owns the bill */ entityId: ID; toEntityId: ID; amount: Cents; toAccountNumber: string; date: ISODate; memo: string;
@@ -277,6 +299,7 @@ export interface State {
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

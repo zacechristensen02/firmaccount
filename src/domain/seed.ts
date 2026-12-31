@@ -10,6 +10,7 @@ import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
 import { saveAccrual, submitAccrual } from './accruals';
 import { receiveOnPo } from './purchaseOrders';
 import { recordStored } from './allocations';
+import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -364,6 +365,18 @@ export function seedState(): State {
   // Depreciation is run month by month for July–October. November is left for a person to review and post.
   for (const period of ['2026-07', '2026-08', '2026-09', '2026-10']) for (const e of ['E-GENEVA', 'E-FREEDOM'])
     postDepreciation(s, riley, { entityId: e, period, expectedTotal: depreciationPreview(s, e, period).total });
+
+  // Phase 4: outside investors in the equity vehicle (E-DEP). Its $5,135,000 of capital already in the ledger is assigned
+  // to them; a capital call has been issued and a distribution proposed. Neither posts anything until money is recorded.
+  { const jordan = U('U-JORDAN'), dep = 'E-DEP';
+    const aspen = createInvestor(s, riley, { name: 'Aspen Ridge Capital LP (fictional)', kind: 'fund', contact: 'investor-relations@aspenridge.example' }).id;
+    const harmon = createInvestor(s, riley, { name: 'Harmon Family Trust (fictional)', kind: 'trust' }).id, sponsor = createInvestor(s, riley, { name: 'Sponsor co-investment (fictional)', kind: 'sponsor' }).id;
+    setCommitment(s, riley, { entityId: dep, investorId: aspen, committed: usd(4000000), ownershipBps: 5000, date: '2026-06-30', openingContributed: usd(2567500) });
+    setCommitment(s, riley, { entityId: dep, investorId: harmon, committed: usd(2400000), ownershipBps: 3000, date: '2026-06-30', openingContributed: usd(1540500) });
+    setCommitment(s, riley, { entityId: dep, investorId: sponsor, committed: usd(1600000), ownershipBps: 2000, date: '2026-06-30', openingContributed: usd(1027000) });
+    const c1 = createCapitalCall(s, riley, { entityId: dep, date: '2026-12-20', dueDate: '2027-01-10', purpose: 'Equity for the Valley Grove construction start', total: usd(500000) });
+    issueCapitalCall(s, jordan, { callId: c1.id });
+    proposeDistribution(s, riley, { entityId: dep, date: '2026-12-28', kind: 'profit', total: usd(120000), memo: 'Fourth-quarter distribution of operating cash' }); }
 
   // Month-end accrual: December's worksheet for Payson, prepared and submitted by the project manager, waiting for the
   // controller. Nothing is posted until it is approved, so the demo ledger is unchanged.

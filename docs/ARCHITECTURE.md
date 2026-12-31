@@ -159,6 +159,15 @@ tie-outs) are read-only functions over the same figures and save nothing. A clea
 the database layer saves changes by comparing records and has no delete path.
 
 
+## Investor equity (`domain/equity.ts`)
+
+`investors` are outside parties; `equityCommitments` hold each one's commitment, ownership share and assigned opening capital
+in an entity. `createCapitalCall` / `issueCapitalCall` write a call and post nothing; `receiveCapital` posts Dr cash, Cr 3000
+(source `capital_receipt`) and updates the call line. `proposeDistribution` / `decideDistribution` post nothing;
+`payDistribution` checks the bank account's ledger balance and posts Dr 3100, Cr cash (source `distribution`);
+`voidDistribution` posts the opposite. `capitalAccounts` and `equityTieOut` are read-only. Separation of duties (preparer
+versus issuer, proposer versus approver) is enforced in the engine and again by database check constraints.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -231,7 +240,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-60 tables in fifteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+67 tables in sixteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

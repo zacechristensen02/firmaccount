@@ -49,11 +49,11 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   ] },
   { group: 'Capital', items: [
     { id: 'debt', label: 'Debt Management', status: 'partial', note: 'Loan list with ledger balances, availability, maturities and run-rate DSCR. Amortization schedules and covenant definitions are planned. Each construction loan carries a funding rule used only for the Cash Forecast projection, which also projects the balance, availability and interest reserve to completion at the rate on file. A loan-in-balance test (planning only; a lender\'s own test may differ) is on Cash Forecast.' },
-    { id: 'equity', label: 'Equity Contributions', status: 'planned', note: 'Phase 4. Contributed capital is visible in the ledger (account 3000).' },
-    { id: 'capital-calls', label: 'Capital Calls', status: 'planned', note: 'Phase 4.' },
-    { id: 'distributions', label: 'Distributions', status: 'planned', note: 'Phase 4. Distributions are currently posted as journal entries (account 3100).' },
-    { id: 'investors', label: 'Investor Accounts', status: 'planned', note: 'Phase 4.' },
-    { id: 'waterfalls', label: 'Investment Waterfalls', status: 'planned', note: 'Phase 4.' },
+    { id: 'equity', label: 'Equity Contributions', status: 'live', note: 'Contributed capital by entity from the ledger beside the investor records, and every contribution received on a capital call.' },
+    { id: 'capital-calls', label: 'Capital Calls', status: 'simulated', note: 'Prepare a call split by uncalled commitment, issue it (an executive other than the preparer), and record receipts, which post cash and contributed capital. Simulated: no notices are sent and no money moves.' },
+    { id: 'distributions', label: 'Distributions', status: 'simulated', note: 'Propose, approve (an executive other than the proposer) and record as paid, split by ownership percentage. Refused when the bank account does not hold the cash. Simulated: no money moves. No preferred return or waterfall yet.' },
+    { id: 'investors', label: 'Investor Accounts', status: 'live', note: 'Outside investors, their commitments and ownership in an entity, and a capital account each (capital in, distributions out, ownership share of book income). Tie-outs to the ledger. Share of income is not a tax allocation. Entities owned by other entities in the books are not covered.' },
+    { id: 'waterfalls', label: 'Investment Waterfalls', status: 'planned', note: 'Phase 4, later part. Distributions are split by ownership percentage for now.' },
   ] },
   { group: 'Reporting', items: [
     { id: 'statements', label: 'Financial Statements', status: 'live', note: 'Balance sheet, income statement, trial balance and statement of cash flows (indirect method, with a reconciliation check) for any date range, by entity or consolidated, with drill-down. Not reviewed by a CPA; no claim of GAAP compliance. PDF export and comparative balance sheets are planned. Includes a cash-basis income statement derived from the accrual records, with a reconciliation between the two.' },

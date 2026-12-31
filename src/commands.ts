@@ -8,6 +8,7 @@ import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankRevi
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
 import { clearSpread, saveSpread, setCommittedEquity, setForecastHoldback, setFundingRule, setPaymentLag } from './domain/cashForecast';
 import { receiveOnPo } from './domain/purchaseOrders';
+import { createCapitalCall, createInvestor, decideDistribution, issueCapitalCall, payDistribution, proposeDistribution, receiveCapital, setCommitment, voidCapitalCall, voidDistribution } from './domain/equity';
 import { importAccounts, importBudget, importOpeningBalances } from './domain/imports';
 import { allocateBillLine, recordStored, reverseAllocation } from './domain/allocations';
 import { approveAccrual, returnAccrual, saveAccrual, submitAccrual, voidAccrual } from './domain/accruals';
@@ -136,6 +137,16 @@ export const COMMANDS: Record<string, Command> = {
   'import.accounts': { shape: { entityId: 's', rows: 'a' }, run: (s, a, i) => importAccounts(s, a, i as any) },
   'import.openingBalances': { shape: { entityId: 's', date: 's', rows: 'a', memo: 's?' }, run: (s, a, i) => importOpeningBalances(s, a, i as any) },
   'import.budget': { shape: { projectId: 's', rows: 'a' }, run: (s, a, i) => importBudget(s, a, i as any) },
+  'investor.create': { shape: { name: 's', kind: 's', contact: 's?' }, run: (s, a, i) => createInvestor(s, a, i as any) },
+  'equity.commit': { shape: { entityId: 's', investorId: 's', committed: 'i', ownershipBps: 'i', date: 's', openingContributed: 'i?' }, run: (s, a, i) => setCommitment(s, a, i as any) },
+  'capitalCall.create': { shape: { entityId: 's', date: 's', dueDate: 's', purpose: 's', total: 'i', lines: 'a?' }, run: (s, a, i) => createCapitalCall(s, a, i as any) },
+  'capitalCall.issue': { shape: { callId: 's' }, run: (s, a, i) => issueCapitalCall(s, a, i as any) },
+  'capitalCall.void': { shape: { callId: 's', reason: 's' }, run: (s, a, i) => voidCapitalCall(s, a, i as any) },
+  'capitalCall.receive': { shape: { callId: 's', investorId: 's', amount: 'i', date: 's', bankAccountId: 's', reference: 's?' }, run: (s, a, i) => receiveCapital(s, a, i as any) },
+  'distribution.propose': { shape: { entityId: 's', date: 's', kind: 's', total: 'i', memo: 's' }, run: (s, a, i) => proposeDistribution(s, a, i as any) },
+  'distribution.decide': { shape: { distributionId: 's', approve: 'b', note: 's?' }, run: (s, a, i) => decideDistribution(s, a, i as any) },
+  'distribution.pay': { shape: { distributionId: 's', date: 's', bankAccountId: 's' }, run: (s, a, i) => payDistribution(s, a, i as any) },
+  'distribution.void': { shape: { distributionId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidDistribution(s, a, i as any) },
   'po.receive': { shape: { contractId: 's', costCodeId: 's', date: 's', amount: 'i', note: 's?' }, run: (s, a, i) => receiveOnPo(s, a, i as any) },
   'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },
   'accrual.submit': { shape: { worksheetId: 's' }, run: (s, a, i) => submitAccrual(s, a, i as any) },

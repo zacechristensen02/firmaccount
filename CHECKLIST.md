@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 257 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 267 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 25 gap-closure tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 10 investor equity tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -527,14 +527,61 @@ Limits, as built:
   items by hand; until then those tie-outs show a difference. Files are limited to 500 rows and 500 KB. In the demo, imported
   data is saved in the browser only.
 
+## Phase 4, part A — investor equity (branch `phase-4`)
+
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built. Not started: loan amortization and
+covenants, leases and CAM/NNN reconciliation, operating budgets, waterfalls, portfolio forecasting, saved reports.
+Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Investors, commitments and capital accounts | **Done** | Capital → Investor Accounts; Equity Contributions |
+| 2. Capital calls and receipts | **Simulated** (posts to the ledger; no notices sent, no money moves) | Capital → Capital Calls |
+| 3. Distributions | **Simulated** (posts to the ledger; no money moves) | Capital → Distributions |
+
+- **Investors and commitments.** Outside investors, each with a commitment and an ownership percentage in an entity.
+  Ownership cannot pass 100%. Capital already in the ledger before investor records were kept can be assigned to investors
+  by a person, up to what the Contributed Capital account holds. Setting a commitment posts nothing.
+- **Capital accounts.** Per investor: capital assigned, contributions on calls, distributions, ownership share of book
+  income, ending balance, with the entries behind each movement. Together they equal the entity's contributed capital less
+  distributions plus earnings.
+- **Capital calls.** Split by uncalled commitment and never more than it. A controller or executive prepares; an executive
+  who did not prepare it issues it. Each receipt posts Dr cash, Cr Contributed Capital into the calling entity's own bank
+  account; the call closes when everything is received. A call with receipts cannot be voided.
+- **Distributions.** Split by ownership percentage. A controller or executive proposes; an executive who did not propose
+  it approves or rejects; a controller records it as paid, which posts Dr Distributions, Cr cash. Refused when the bank
+  account does not hold the cash, when it is a restricted account, when ownership on record is not 100%, or when a return
+  of capital is more than the investor put in. A paid distribution is voided only by posting the opposite entry.
+- No step can be started by an AI agent; every one is a person's command with a role check.
+- Ten new commands (108 in total), in demo mode and database mode; migration 0016 (7 tables, 67 in total). The database
+  itself keeps ownership at or under 100%, call lines equal to the call total and to its receipts, receipts unchangeable,
+  the preparer from issuing and the proposer from approving, and a distribution's terms fixed once proposed.
+- Tests (10): commitments and limits; call split, issue rule and receipts; distribution approval, cash check, payment and
+  void; capital accounts add up to the entity's equity; tie-outs; plus the server and database path. All existing tie-outs
+  and the cash flow check are still zero.
+- Demo figures moved: none. The equity vehicle (E-DEP) now has three fictional investors with $8,000,000 committed and its
+  existing $5,135,000 of capital assigned to them; a $500,000 capital call is issued and a $120,000 distribution is waiting
+  for approval. Neither posts until money is recorded.
+
+Limits, as built:
+- Investors are outside parties. An entity owned by other entities in these books (the property entities) has no investors
+  on record here; capital between entities still goes through intercompany and investment entries, and a two-sided capital
+  call between entities is not built.
+- Everything is split by a single ownership percentage: no classes of interest, preferred return, promote or waterfall.
+- "Share of income" is ownership times the entity's own book net income. It is not a tax allocation, and an investment
+  vehicle that holds its subsidiaries at cost shows no income from them.
+- No investor notices, statements to send, K-1s, subscription documents, or investor sign-in.
+- Whether a distribution is allowed under the operating agreement, loan covenants or law is not checked.
+- The project cash forecast still takes committed equity as a figure a person enters; it is not linked to these records.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 (deferred): leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,
-distributions, investor accounts, waterfalls, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
+Phase 4 remainder: amortization and covenants, leases, CAM/NNN reconciliation, operating expense budgets, waterfalls and
+preferred returns, capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
 notification delivery.
