@@ -167,7 +167,9 @@ billing has not moved since the save, then calls `postEntry` (source `accrual`, 
 2100) and `postAutoReversal` (first day of the next month) in the same atomic command. `voidAccrual` posts the opposite of
 both entries on the same dates and marks the worksheet voided; nothing is edited or deleted. Because both entries exist as
 soon as the accrual is approved, undated reports (`budgetReport`, the forecast) net to zero and dated statements show the
-accrual at month-end. `accrualRegister` computes what is outstanding at a date and ties it to the entries' effect on 2100.
+accrual at month-end. `accrualRegister` computes what is outstanding at a date and ties it to the entries' effect on 2100. `accrualTrueUp` and
+`accrualChecklist` are read-only reports. `ai/accrualAgent.ts` (`suggestAccruals`) is a pure function of fixed rules that
+returns suggested work in place with reasons; the page copies them into empty form fields and a person saves.
 
 ## Authorization
 

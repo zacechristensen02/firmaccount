@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 228 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 232 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests and 15 month-end accrual tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests and 19 month-end accrual tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -394,7 +394,7 @@ Assumptions and limits of the projection, as built:
 
 ## Month-end accruals (branch `month-end-accruals`)
 
-Steps 1–3 are built; steps 4–5 are not started. Accruals follow general accounting practice and **have not been reviewed
+All five steps are built. Accruals follow general accounting practice and **have not been reviewed
 by a CPA**; no claim of GAAP or tax compliance is made. Percent complete is entered by a person; the system does not
 estimate it.
 
@@ -403,8 +403,8 @@ estimate it.
 | 1. Accrual worksheet | **Done** | Accounting → Month-End Accruals → Worksheet |
 | 2. Approval, posting with automatic reversal, voiding | **Done** | same page |
 | 3. Accrual register and tie-out | **Done** | Accounting → Month-End Accruals → Register |
-| 4. Suggested percent complete (from the monthly spread and invoices in approval; a person saves) | **Planned** | — |
-| 5. Accrued-versus-billed true-up report and a close checklist item | **Planned** | — |
+| 4. Suggested work in place (rules; a person reviews and saves) | **Done** | Worksheet → Suggest work in place |
+| 5. Accrued-versus-billed true-up report and a close checklist item | **Done** | Month-End Accruals → True-up; Month-End Close |
 
 - **Worksheet.** One per project and month. Every executed contract line is listed with its scheduled value (including
   approved change orders), what has been billed through month-end (posted bills dated on or before it, less approved
@@ -421,10 +421,21 @@ estimate it.
 - **Register.** Every worksheet with its status, entries and dates; the amount outstanding at any as-of date ties to what
   those entries put on Accrued Liabilities. It lists projects with unbilled contract value and no worksheet for the month
   (a reminder, not a block on closing) and flags a posted accrual when billing dated in its month is posted afterwards.
+- **Suggestions.** "Suggest work in place" fills empty worksheet lines from three facts: invoices dated in the month that
+  are entered but not yet approved, a monthly forecast someone saved for that cost code (only when one contract carries the
+  cost code), and the work in place on the last posted accrual. Each suggestion shows its reason. A suggestion above the
+  contract line is capped and says so. These are fixed rules, not a language model; the function can only read, lines that
+  already have a figure are left alone, and nothing is saved until a person uses Save draft.
+- **True-up.** For each posted accrual line: billing on the same contract line that was dated in the month but posted after
+  the accrual, plus billing dated after month-end up to a chosen date (by default the end of the next month), and the
+  difference. Read-only, with Copy CSV.
+- **Close checklist.** Month-End Close lists each project's accrual status for the month being closed (not prepared, draft,
+  waiting for approval, posted, or posted but billed since). It is a reminder and does not block closing.
 - Five new commands (89 in total), in demo mode and database mode; migration 0013 (2 tables, 57 in total). The database
   refuses changes to a posted worksheet or its lines, a second live worksheet for the same project and month, an approver
   who prepared it, a line whose accrual is not earned less billed, and an accrual entry that differs from the worksheet total.
-- Tests (15): accrual equals earned less billed; posting dates, accounts and balance; the preparer cannot approve; a closed
+- Tests (19): suggestions change nothing and carry reasons; true-up arithmetic; the checklist never blocks a close;
+  accrual equals earned less billed; posting dates, accounts and balance; the preparer cannot approve; a closed
   month and changed billing are refused; voiding nets every month to zero; the register ties on every date; the job cost
   report, forecast and in-balance test are unchanged; all existing tie-outs and the cash flow check are still zero; plus the
   server and database path.
@@ -436,12 +447,13 @@ Limits, as built:
   test) never show the accrual. It shows on the balance sheet and trial balance dated at month-end.
 - Projects with cost already placed in service are refused; accrue those with a journal entry.
 - One accrued-liabilities account (2100) and one construction-in-progress account (1510) are used. No accrual of retainage,
-  no accruals for operating properties, no automatic percent complete.
+  no accruals for operating properties. Suggestions cover only the three signals above; with none of them there is no
+  suggestion, and the true-up cannot tell next month's new work apart from billing of the accrued work.
 - A bill dated in the month and posted after the accrual is flagged on the register, not corrected automatically.
 
 ## Planned (not started)
 
-Month-end accruals remainder: suggested percent complete, accrued-versus-billed true-up report, close checklist item (steps 4–5).
+Month-end accruals remainder: job cost as of a date (so accruals show in project reports), retainage accruals, operating-property accruals.
 Loan and cash forecast remainder: payment lag, rate scenarios, lender holdbacks and per-line lender budgets, PDF or Excel output.
 Phase 2 remainder: lender draw templates, purchase-order matching, payment lag and charted curves in the cash forecast.
 Phase 3 remainder: cash-basis reporting, non-calendar fiscal years, close checklist, noncontrolling interests.

@@ -17,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 228 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (24), commitment control (22), cash forecast (22), month-end accruals (15), server and database (24), database mode in the browser (8)
+npm test           # 232 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (24), commitment control (22), cash forecast (22), month-end accruals (19), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -96,7 +96,9 @@ Phase 2, using the demo data on Payson Flex Industrial:
 30. **Accounting → Month-End Accruals** — December's worksheet for Payson is waiting for approval: percent complete by
     contract line, less what has been billed. As Riley, **Approve and post**: the accrual posts on 2026-12-31 and its reversal
     on 2027-01-01. The **Register** tab shows it outstanding at month-end and tied to the ledger. Void it with a reason to
-    see the reversing entries. Set the month to 2026-11 and prepare one from scratch as Morgan.
+    see the reversing entries. Set the month to 2026-11 and prepare one from scratch as Morgan. **Suggest work in place**
+    fills empty lines from invoices in approval (rules, not a language model; nothing is saved). The **True-up** tab compares
+    posted accruals with the billing that followed, and **Month-End Close** shows each project's accrual status.
 
 Phase 3 follows general accounting practice. It has not been reviewed by a CPA and makes no claim of GAAP or tax compliance.
 

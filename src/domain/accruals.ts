@@ -180,3 +180,45 @@ export function accrualRegister(s: State, entityIds: ID[], asOf: ISODate, period
   }
   return { rows, asOf, outstanding, ledger, difference: outstanding - ledger, missing };
 }
+
+// ---------------------------------------------------------------- True-up and the close checklist
+export interface TrueUpLine {
+  costCode: CostCode; contract?: Contract; description?: string; accrued: Cents;
+  /** billing dated in the accrual month that was posted after the accrual */ billedLate: Cents; /** billing dated after month-end, up to the window's end */ billedAfter: Cents;
+  /** accrued − billedLate − billedAfter: positive = accrued and not billed yet; negative = billed more than was accrued */ difference: Cents;
+  result: 'not_billed' | 'billed_less' | 'matched' | 'billed_more';
+}
+export interface TrueUpSheet { worksheet: AccrualWorksheet; project: Project; through: ISODate; lines: TrueUpLine[]; accrued: Cents; billed: Cents; difference: Cents }
+/**
+ * What each posted accrual turned into: the billing that arrived for the same contract line afterwards. Billing after
+ * month-end usually includes the next month's new work as well, so "billed more" is expected; "billed less" or "not
+ * billed" a month later is the signal that the estimate was high or an invoice is missing.
+ */
+export function accrualTrueUp(s: State, entityIds: ID[], through?: ISODate): TrueUpSheet[] {
+  const code = (id: ID) => must(s.costCodes.find((c) => c.id === id), 'Cost code');
+  return s.accrualWorksheets.filter((w) => w.status === 'posted' && entityIds.includes(w.entityId)).sort((a, b) => b.period.localeCompare(a.period)).map((w) => {
+    const end = periodEnd(w.period), to = through && through > end ? through : periodEnd(nextPeriod(w.period));
+    const lines: TrueUpLine[] = w.lines.filter((l) => l.amount > 0).map((l) => {
+      let billedLate = 0, billedAfter = 0;
+      if (l.contractId) { const atEnd = billedThrough(s, l.contractId, l.costCodeId, end); billedLate = atEnd - l.billed; billedAfter = billedThrough(s, l.contractId, l.costCodeId, to) - atEnd; }
+      else for (const b of s.bills) if (b.jeId && b.invoiceDate > end && b.invoiceDate <= to) for (const bl of b.lines) if (bl.projectId === w.projectId && bl.costCodeId === l.costCodeId && !bl.contractId) billedAfter += bl.amount;
+      const billed = billedLate + billedAfter, difference = l.amount - billed;
+      return { costCode: code(l.costCodeId), contract: l.contractId ? s.contracts.find((c) => c.id === l.contractId) : undefined, description: l.description, accrued: l.amount, billedLate, billedAfter, difference,
+        result: billed === 0 ? 'not_billed' : difference > 0 ? 'billed_less' : difference < 0 ? 'billed_more' : 'matched' };
+    });
+    const accrued = lines.reduce((a, l) => a + l.accrued, 0), billed = lines.reduce((a, l) => a + l.billedLate + l.billedAfter, 0);
+    return { worksheet: w, project: project(s, w.projectId), through: to, lines, accrued, billed, difference: accrued - billed };
+  });
+}
+export interface ChecklistRow { project: Project; period: string; status: 'posted' | 'submitted' | 'draft' | 'missing' | 'not_needed'; total: Cents; worksheetId?: ID; /** posted, but billing dated in the month has been posted since */ billedSince: boolean }
+/** For the month being closed: where each project's accrual stands. A reminder for the person closing; it does not block the close. */
+export function accrualChecklist(s: State, entityIds: ID[], period: string): ChecklistRow[] {
+  if (!isPeriod(period)) return [];
+  const end = periodEnd(period);
+  return s.projects.filter((p) => entityIds.includes(p.entityId)).map((p): ChecklistRow => {
+    const w = current(s, p.id, period);
+    if (w) return { project: p, period, status: w.status as 'posted' | 'submitted' | 'draft', total: w.total, worksheetId: w.id, billedSince: w.status === 'posted' && staleLines(s, w).length > 0 };
+    const open = liveContracts(s, p.id).some((c) => c.date <= end && c.lines.some((l) => scheduledValue(s, c.id, l.costCodeId) > billedThrough(s, c.id, l.costCodeId, end)));
+    return { project: p, period, status: open ? 'missing' : 'not_needed', total: 0, billedSince: false };
+  }).sort((a, b) => a.project.name.localeCompare(b.project.name));
+}

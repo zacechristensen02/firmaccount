@@ -1,3 +1,4 @@
+import { accrualChecklist } from '../../domain/accruals';
 import { useMemo, useState } from 'react';
 import { intercompanyBalances } from '../../domain/banking';
 import { accountBalance, flatLines, trialBalance } from '../../domain/ledger';
@@ -197,7 +198,7 @@ function IcTransfer({ onClose }: { onClose: () => void }) {
   }
 
 export function MonthEndClose() {
-  const { s, scope, run, asOf, toast } = useCtx();
+  const { s, scope, run, asOf, toast, go } = useCtx();
   const [through, setThrough] = useState(asOf.slice(0, 7));
   const checks = controlChecks(s, scope), ic = intercompanyBalances(s).filter((p) => scope.includes(p.a) || scope.includes(p.b));
   const ent = (id: string) => s.entities.find((e) => e.id === id)?.name;
@@ -212,6 +213,13 @@ export function MonthEndClose() {
             <button className="btn sm" onClick={() => { const [y, m] = (s.closedThrough[id] ?? through).split('-').map(Number); const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); run('period.reopen', { entityId: id, through: prev }, 'Reopened one month'); }}>Reopen last month</button></div> },
         ]} />
         <p className="muted small" style={{ padding: '0 14px 10px' }}>Closing requires the controller role. Reopening requires the executive role.</p>
+      </Card>
+      <Card title={`Accruals for ${through}`} right={<span className="muted small">A checklist for the person closing. It does not block the close.</span>}>
+        <Table rows={accrualChecklist(s, scope, through).filter((r) => r.status !== 'not_needed')} empty="No project in scope has unbilled contract value at this month-end." cols={[
+          { header: 'Project', cell: (r) => r.project.name },
+          { header: 'Accrual', cell: (r) => (r.status === 'posted' ? (r.billedSince ? <Badge tone="bad">posted, but billed since: void and redo</Badge> : <Badge tone="ok">posted</Badge>) : r.status === 'submitted' ? <Badge tone="warn">waiting for approval</Badge> : r.status === 'draft' ? <Badge tone="warn">draft, not submitted</Badge> : <Badge tone="bad">not prepared</Badge>) },
+          { header: 'Amount', num: true, cell: (r) => (r.total ? <Money v={r.total} /> : '') },
+          { header: '', cell: (r) => <button className="btn sm" onClick={() => go('accruals', { project: r.project.id, period: r.period })}>Open worksheet</button> }]} />
       </Card>
       <Card title="Tie-out checks" right={<span className="muted small">Sub-ledger totals compared with their control accounts</span>}>
         <Table rows={checks} cols={[{ header: 'Check', cell: (c) => c.label }, { header: 'Sub-ledger', num: true, cell: (c) => <Money v={c.subledger} /> }, { header: 'General ledger', num: true, cell: (c) => <Money v={c.ledger} /> },

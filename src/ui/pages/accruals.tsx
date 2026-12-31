@@ -1,6 +1,7 @@
 // Month-end accruals: a worksheet per project and month for work in place that has not been billed, and the register.
 import { useEffect, useState } from 'react';
-import { ACCRUED_ACCOUNT, CIP_ACCOUNT, accrualRegister, worksheetView } from '../../domain/accruals';
+import { suggestAccruals } from '../../ai/accrualAgent';
+import { ACCRUED_ACCOUNT, CIP_ACCOUNT, accrualRegister, accrualTrueUp, worksheetView } from '../../domain/accruals';
 import { nextPeriod, periodEnd, periodStart } from '../../domain/interest';
 import { fmt, toCents } from '../../domain/money';
 import type { ID } from '../../domain/types';
@@ -18,7 +19,8 @@ export function MonthEndAccruals() {
   const { s, me, scope, run, go, toast, asOf, params } = useCtx(); const can = useCan();
   const projects = s.projects.filter((p) => scope.includes(p.entityId));
   const [pid, setPid] = useState<ID>((params.project as ID) ?? projects[0]?.id ?? ''); const [period, setPeriod] = useState<string>((params.period as string) ?? asOf.slice(0, 7));
-  const [tab, setTab] = useState<'sheet' | 'register'>((params.tab as 'sheet') ?? 'sheet'); const [regAsOf, setRegAsOf] = useState('');
+  const [tab, setTab] = useState<'sheet' | 'register' | 'trueup'>((params.tab as 'sheet') ?? 'sheet'); const [regAsOf, setRegAsOf] = useState(''); const [tuThrough, setTuThrough] = useState('');
+  const [hints, setHints] = useState<{ label: string; text: string }[] | null>(null); const [hintNotes, setHintNotes] = useState<string[]>([]);
   const [pct, setPct] = useState<Record<string, string>>({}); const [earned, setEarned] = useState<Record<string, string>>({}); const [others, setOthers] = useState<Other[]>([]); const [dirty, setDirty] = useState(false); const [reason, setReason] = useState('');
   const project = projects.find((p) => p.id === pid) ?? projects[0], ok = /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
   const v = project && ok ? worksheetView(s, project.id, period) : undefined, w = v?.worksheet, stamp = w ? `${w.id}:${w.preparedAt}:${w.status}` : 'none';
@@ -26,7 +28,7 @@ export function MonthEndAccruals() {
   useEffect(() => {
     const p: Record<string, string> = {}, e: Record<string, string> = {}, o: Other[] = [];
     for (const r of v?.rows ?? []) { if (!r.line) continue; if (!r.contract) o.push({ costCodeId: r.costCode.id, description: r.line.description ?? '', amount: (r.line.amount / 100).toFixed(2) }); else if (r.line.pctBps !== undefined) p[r.key] = pctOf(r.line.pctBps); else e[r.key] = (r.line.earned / 100).toFixed(2); }
-    setPct(p); setEarned(e); setOthers(o); setDirty(false); setReason('');
+    setPct(p); setEarned(e); setOthers(o); setDirty(false); setReason(''); setHints(null); setHintNotes([]);
   }, [project?.id, period, stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!project || !v) return <div className="grid"><PageHead title="Month-End Accruals" /><Card pad><p className="muted">{project ? 'Pick a month.' : 'No projects in this scope.'}</p></Card></div>;
 
@@ -46,6 +48,18 @@ export function MonthEndAccruals() {
   const reg = accrualRegister(s, scope, regAsOf || end, period), name = (id?: ID) => s.users.find((u) => u.id === id)?.name ?? '';
   const je = (id?: ID) => id && <button className="link" onClick={() => go('journal', { je: id })}>{id}</button>;
   const mine = w && (w.preparedBy === me.id || w.submittedBy === me.id);
+  // Fill empty rows from the rule-based suggestions. Nothing is saved; the person reviews and uses Save draft.
+  const suggest = () => {
+    const g = suggestAccruals(s, project.id, period), e = { ...earned }, shown: { label: string; text: string }[] = []; let filled = 0;
+    for (const l of g.lines) {
+      const key = `${l.contractId}|${l.costCodeId}`, c = s.costCodes.find((x) => x.id === l.costCodeId), has = (pct[key] ?? '').trim() !== '' || (earned[key] ?? '').trim() !== '';
+      if (!has) { e[key] = (l.earned / 100).toFixed(2); filled++; }
+      shown.push({ label: `${c?.code} ${c?.name}`, text: `${fmt(l.earned)} of work in place (${l.pctBps / 100}%), an accrual of ${fmt(l.accrual)}, because ${l.reasons.join('; and ')}.${has ? ' Not filled in: this line already has a figure.' : ''}` });
+    }
+    setEarned(e); setHints(shown); setHintNotes(g.notes); if (filled) setDirty(true);
+    toast(filled ? `${filled} line${filled === 1 ? '' : 's'} filled in from suggestions. Review them, then save.` : 'No lines were filled in.');
+  };
+  const trueUp = accrualTrueUp(s, scope, tuThrough || undefined), RESULT = { not_billed: ['not billed yet', 'warn'], billed_less: ['billed less than accrued', 'warn'], matched: ['matched', 'ok'], billed_more: ['billed more than accrued', 'info'] } as const;
 
   return (
     <div className="grid">
@@ -53,7 +67,7 @@ export function MonthEndAccruals() {
         <select value={project.id} onChange={(e) => setPid(e.target.value)} aria-label="Project">{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Month" />
       </PageHead>
-      <Tabs value={tab} onChange={setTab} tabs={[['sheet', `Worksheet${w ? ` (${LABEL[w.status]})` : ''}`], ['register', `Register${reg.missing.length ? ` (${reg.missing.length} not prepared)` : ''}`]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['sheet', `Worksheet${w ? ` (${LABEL[w.status]})` : ''}`], ['register', `Register${reg.missing.length ? ` (${reg.missing.length} not prepared)` : ''}`], ['trueup', 'True-up']]} />
 
       {tab === 'sheet' && <>
         {v.periodClosed && <div className="note warn">{period} is closed for this entity. Accruals cannot be prepared or posted in a closed month.</div>}
@@ -83,7 +97,8 @@ export function MonthEndAccruals() {
             <tfoot><tr><td colSpan={8}>Accrual for {period}{dirty && <> <Badge tone="warn">unsaved changes</Badge></>}</td><td className="num">{fmt(editable ? total : v.total)}</td></tr></tfoot>
           </table></div>
           <div className="row" style={{ padding: '10px 14px', flexWrap: 'wrap' }}>
-            {editable && <><button className="btn" onClick={() => { setDirty(true); setOthers([...others, { costCodeId: s.costCodes[0]?.id ?? '', description: '', amount: '' }]); }}>Add a cost not under a contract</button>
+            {editable && <><button className="btn" onClick={suggest} title="Fills empty lines from invoices in approval, a saved monthly forecast, and the last accrual. Rules, not a language model. Nothing is saved.">Suggest work in place</button>
+              <button className="btn" onClick={() => { setDirty(true); setOthers([...others, { costCodeId: s.costCodes[0]?.id ?? '', description: '', amount: '' }]); }}>Add a cost not under a contract</button>
               <button className="btn primary" disabled={anyBad || entered === 0 || (!dirty && !!w)} onClick={save}>Save draft</button></>}
             {w?.status === 'draft' && <button className="btn primary" disabled={dirty || w.total <= 0 || v.staleCount > 0 || !can('pm', 'accounting', 'controller')} title={dirty ? 'Save the changes first' : v.staleCount ? 'Save again on current billing first' : ''} onClick={() => run('accrual.submit', { worksheetId: w.id }, 'Submitted for approval')}>Submit for approval</button>}
             {w?.status === 'submitted' && <>
@@ -95,6 +110,8 @@ export function MonthEndAccruals() {
               <input value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="Reason for voiding" style={{ minWidth: 220 }} aria-label="Reason for voiding" />
               <button className="btn danger" disabled={!can('controller') || !reason.trim()} title={can('controller') ? '' : 'Controller'} onClick={() => run('accrual.void', { worksheetId: w.id, reason }, 'Accrual voided with reversing entries')}>Void this accrual</button></>}
           </div>
+          {hints && <div className="note" style={{ margin: '0 14px 10px' }}><strong>Suggestions (rules, not a language model). Nothing is saved until you review the figures and use Save draft.</strong>
+            {hints.length === 0 && <div className="small">No suggestions.</div>}{hints.map((h) => <div key={h.label} className="small"><strong>{h.label}:</strong> {h.text}</div>)}{hintNotes.map((n) => <div key={n} className="small muted">{n}</div>)}</div>}
           <div style={{ padding: '0 14px 10px' }}>
             {w?.status === 'submitted' && <p className="small" style={{ margin: '0 0 6px' }}>Approving posts one entry dated <strong>{end}</strong>: debit Construction in Progress ({CIP_ACCOUNT}) by cost code, credit Accrued Liabilities ({ACCRUED_ACCOUNT}) {fmt(w.total)}; and its reversal dated <strong>{revDate}</strong>. Both post together or neither does. Prepared by {name(w.preparedBy)}, submitted by {name(w.submittedBy)}.</p>}
             {w?.status === 'posted' && <p className="small" style={{ margin: '0 0 6px' }}>Posted as {je(w.jeId)} on {end} and reversed by {je(w.reversalJeId)} on {revDate}. Approved by {name(w.approvedBy)}; prepared by {name(w.preparedBy)}. A posted accrual is never edited: void it and prepare a new one.</p>}
@@ -117,6 +134,19 @@ export function MonthEndAccruals() {
             <tfoot><tr><td colSpan={6}>Accrued and not yet reversed</td><td className="num">{fmt(reg.outstanding)}</td><td colSpan={3} className="small">Accrued Liabilities ({ACCRUED_ACCOUNT}) from these entries: {fmt(reg.ledger)}</td></tr></tfoot>
           </table></div>
           <p className="muted small" style={{ padding: '0 14px 10px' }}>An accrual is outstanding from its month-end until its reversal date. The tie-out compares that with what the accrual entries themselves put on Accrued Liabilities by the as-of date; other entries on that account are not part of it.</p>
+        </Card></>}
+      {tab === 'trueup' && <>
+        <Card title="Accrued versus billed" right={<span className="row"><label className="small muted">Count billing through <input type="date" value={tuThrough} onChange={(e) => setTuThrough(e.target.value)} aria-label="Billing through" /></label><span className="small muted">{tuThrough ? '' : 'default: the end of the month after each accrual'}</span>
+            <CopyCsv toast={toast} header={['Project', 'Month', 'Cost code', 'Description', 'Contract', 'Accrued', 'Billed late (dated in the month)', 'Billed after month-end', 'Accrued less billed', 'Result', 'Billing counted through']}
+              rows={trueUp.flatMap((t) => t.lines.map((l) => [t.project.name, t.worksheet.period, l.costCode.code, l.description ?? l.costCode.name, l.contract?.number ?? '', l.accrued / 100, l.billedLate / 100, l.billedAfter / 100, l.difference / 100, RESULT[l.result][0], t.through]))} /></span>}>
+          {trueUp.length === 0 && <p className="muted" style={{ padding: '10px 14px' }}>No posted accruals yet. Once an accrual is approved, this report compares each line with the billing that follows.</p>}
+          {trueUp.map((t) => <div key={t.worksheet.id} className="table-wrap"><table>
+            <thead><tr><th>{t.project.name}, {t.worksheet.period} <span className="muted small">billing through {t.through}</span></th><th className="num">Accrued</th><th className="num">Billed late<div className="small muted">dated in {t.worksheet.period}</div></th><th className="num">Billed after month-end</th><th className="num">Accrued less billed</th><th>Result</th></tr></thead>
+            <tbody>{t.lines.map((l, i) => <tr key={i}><td><span className="mono">{l.costCode.code}</span> {l.costCode.name}<span className="muted small"> {l.contract ? l.contract.number : `— ${l.description}`}</span></td><td className="num">{fmt(l.accrued)}</td><td className="num">{l.billedLate ? fmt(l.billedLate) : ''}</td><td className="num">{l.billedAfter ? fmt(l.billedAfter) : ''}</td>
+              <td className="num">{l.difference < 0 ? <span className="neg">{fmt(l.difference)}</span> : fmt(l.difference)}</td><td><Badge tone={RESULT[l.result][1]}>{RESULT[l.result][0]}</Badge></td></tr>)}</tbody>
+            <tfoot><tr><td>Total</td><td className="num">{fmt(t.accrued)}</td><td /><td className="num">{fmt(t.billed)}</td><td className="num">{fmt(t.difference)}</td><td><button className="btn sm" onClick={() => { setPid(t.project.id); setPeriod(t.worksheet.period); setTab('sheet'); }}>Open worksheet</button></td></tr></tfoot>
+          </table></div>)}
+          <p className="muted small" style={{ padding: '0 14px 10px' }}>For each posted accrual line: posted billing on the same contract line that was dated in the accrual month but posted after the accrual, plus billing dated after month-end up to the date shown. Billing after month-end usually includes the next month's new work too, so “billed more than accrued” is normal. “Not billed yet” or “billed less” a month later suggests the estimate was high or an invoice has not arrived. Lines not under a contract are compared with later bills on the same cost code that are not under a contract. This report reads the records and changes nothing.</p>
         </Card></>}
       <Basis />
     </div>

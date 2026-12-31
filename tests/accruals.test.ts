@@ -3,7 +3,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCommand } from '../src/commands';
-import { ACCRUED_ACCOUNT, accrualRegister, approveAccrual, billedThrough, returnAccrual, saveAccrual, staleLines, submitAccrual, voidAccrual, worksheetView } from '../src/domain/accruals';
+import { suggestAccruals } from '../src/ai/accrualAgent';
+import { saveSpread } from '../src/domain/cashForecast';
+import { ACCRUED_ACCOUNT, accrualChecklist, accrualRegister, accrualTrueUp, approveAccrual, billedThrough, returnAccrual, saveAccrual, staleLines, submitAccrual, voidAccrual, worksheetView } from '../src/domain/accruals';
 import { approveBill } from '../src/domain/ap';
 import { cashFlow } from '../src/domain/cashflow';
 import { inBalanceTest, sourcesAndUses } from '../src/domain/cashForecast';
@@ -156,6 +158,51 @@ describe('voiding and the register', () => {
     const b = s.bills.find((x) => !x.jeId && x.invoiceDate <= '2026-12-31' && x.lines.some((l) => l.contractId === gcId() && l.costCodeId === 'CC-04-200'))!;
     for (const who of ['U-RILEY', 'U-MORGAN', 'U-JORDAN']) { try { approveBill(s, U(who), b.id); } catch { /* not that person's turn */ } }
     expect(accrualRegister(s, all, '2026-12-31').rows.find((r) => r.worksheet.id === dec().id)!.billedSince).toBeGreaterThan(0);
+  });
+});
+
+describe('suggestions, true-up and the close checklist', () => {
+  const postBill = (cc: string) => { const b = s.bills.find((x) => !x.jeId && x.invoiceDate <= '2026-12-31' && x.lines.some((l) => l.contractId === gcId() && l.costCodeId === cc))!;
+    for (const who of ['U-RILEY', 'U-MORGAN', 'U-JORDAN']) { try { approveBill(s, U(who), b.id); } catch { /* not that person's turn */ } } expect(s.bills.find((x) => x.id === b.id)!.jeId).toBeTruthy(); return b; };
+  it('suggests work in place from invoices in approval, with reasons, and changes nothing', () => {
+    const before = JSON.stringify(s), g = suggestAccruals(s, pid(), '2026-12', '2026-12');
+    expect(JSON.stringify(s)).toBe(before);
+    const by = (cc: string) => g.lines.find((l) => l.costCodeId === cc);
+    expect(by('CC-04-300')).toMatchObject({ earned: usd(1130000), accrual: usd(610000) }); expect(by('CC-04-300')!.reasons[0]).toMatch(/\$610,000\.00 of invoices .* not yet approved/);
+    expect(by('CC-04-200')).toMatchObject({ earned: usd(820000), accrual: usd(180000) }); expect(by('CC-03-100')).toMatchObject({ earned: usd(1190000), accrual: usd(60000) });
+    expect(by('CC-03-300')).toBeUndefined(); expect(g.notes.join(' ')).toMatch(/03-300 .* more than the contract line of \$370,000\.00/);      // capped, and said so
+    expect(by('CC-05-100')).toBeUndefined();                                                                                              // no signal, no suggestion
+    for (const l of g.lines) { expect(l.accrual).toBe(l.earned - billedThrough(s, l.contractId, l.costCodeId, '2026-12-31')); expect(l.reasons.length).toBeGreaterThan(0); }
+    // a suggestion is accepted by the worksheet exactly as given
+    expect(code(() => saveAccrual(s, U('U-MORGAN'), { projectId: pid(), period: '2026-11', lines: suggestAccruals(s, pid(), '2026-12', '2026-12').lines.slice(0, 1).map((l) => ({ contractId: l.contractId, costCodeId: l.costCodeId, earned: l.earned })) }))).toBe('no error');
+  });
+  it('uses a saved monthly forecast and an earlier accrual as further signals', () => {
+    saveSpread(s, U('U-MORGAN'), { projectId: pid(), costCodeId: 'CC-05-100', mode: 'even', startPeriod: '2026-12', endPeriod: '2027-02' }, '2026-12');
+    const roof = suggestAccruals(s, pid(), '2026-12', '2026-12').lines.find((l) => l.costCodeId === 'CC-05-100')!;
+    expect(roof).toMatchObject({ earned: usd(240000), accrual: usd(240000) }); expect(roof.reasons[0]).toMatch(/saved monthly forecast expects \$240,000\.00/);
+    approveAccrual(s, U('U-RILEY'), { worksheetId: dec().id });
+    const jan = suggestAccruals(s, pid(), '2027-01', '2026-12').lines.find((l) => l.costCodeId === 'CC-02-100')!;
+    expect(jan).toMatchObject({ earned: usd(236000) }); expect(jan.reasons.join(' ')).toMatch(/2026-12 accrual had \$236,000\.00 of work in place/);
+  });
+  it('true-up compares each accrued line with the billing that followed', () => {
+    const all = s.entities.map((e) => e.id);
+    expect(accrualTrueUp(s, all)).toEqual([]);                                             // nothing posted yet
+    approveAccrual(s, U('U-RILEY'), { worksheetId: dec().id });
+    let t = accrualTrueUp(s, all)[0];
+    expect(t).toMatchObject({ accrued: usd(929350), billed: 0, difference: usd(929350), through: '2027-01-31' }); expect(t.lines.every((l) => l.result === 'not_billed')).toBe(true);
+    postBill('CC-04-200');                                                                // the $180,000 steel pay application, dated in December, posted after the accrual
+    t = accrualTrueUp(s, all)[0]; const steel = t.lines.find((l) => l.costCode.id === 'CC-04-200')!;
+    expect(steel).toMatchObject({ accrued: usd(204800), billedLate: usd(180000), billedAfter: 0, difference: usd(24800), result: 'billed_less' });
+    expect(t.billed).toBe(t.lines.reduce((a, l) => a + l.billedLate + l.billedAfter, 0)); expect(t.difference).toBe(t.accrued - t.billed);
+    for (const l of t.lines) expect(l.difference).toBe(l.accrued - l.billedLate - l.billedAfter);
+  });
+  it('the close checklist shows where each project stands and never blocks', () => {
+    const all = s.entities.map((e) => e.id), row = (per: string) => accrualChecklist(s, all, per).find((r) => r.project.id === pid())!;
+    expect(row('2026-12')).toMatchObject({ status: 'submitted', total: usd(929350) }); expect(row('2026-11')).toMatchObject({ status: 'missing', total: 0 });
+    expect(row('2026-01')).toMatchObject({ status: 'not_needed' });                             // before any contract was signed
+    approveAccrual(s, U('U-RILEY'), { worksheetId: dec().id }); expect(row('2026-12')).toMatchObject({ status: 'posted', billedSince: false });
+    postBill('CC-04-200'); expect(row('2026-12')).toMatchObject({ status: 'posted', billedSince: true });
+    expect(code(() => closePeriod(s, U('U-RILEY'), 'E-PAYSON', '2026-11'))).toBe('no error');   // November has no accrual; closing is still allowed
   });
 });
 
