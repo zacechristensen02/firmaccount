@@ -66,6 +66,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   ] },
   { group: 'Administration', items: [
     { id: 'entities', label: 'Entities', status: 'live', note: 'Create entities (each gets its own chart of accounts and ledger).' },
+    { id: 'data-import', label: 'Data Import', status: 'live', note: 'Chart of accounts, opening balances and project budgets from CSV, each with a row-by-row preview and all-or-nothing import. Opening balances post one opening entry and must balance. Not imported: vendors, customers, open bills and invoices, contracts, bank history, or another system\'s export format.' },
     { id: 'users', label: 'Users and Permissions', status: 'simulated', note: 'Roles and entity access are enforced by the engine. Sign-in is simulated by a user switcher — there is no real authentication.' },
     { id: 'workflows', label: 'Approval Workflows', status: 'live', note: 'Editable amount tiers. Rules by vendor, project or budget availability, escalations and reminders are planned.' },
     { id: 'integrations', label: 'Integrations', status: 'planned', note: 'Catalogue with honest statuses. Nothing is connected.' },

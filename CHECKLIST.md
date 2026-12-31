@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 252 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 257 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 20 gap-closure tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 25 gap-closure tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -453,8 +453,7 @@ Limits, as built:
 
 ## Gap closure (branch `gap-closure`)
 
-Closing the gaps left by earlier builds, outside Phase 4 and the Supabase go-live. Steps 1–6 are built; step 7 is not
-started.
+Closing the gaps left by earlier builds, outside Phase 4 and the Supabase go-live. All seven steps are built.
 
 | Step | Status | Where |
 |---|---|---|
@@ -464,7 +463,7 @@ started.
 | 4. A bill's cost allocated to another entity | **Done** for cost not charged to a project | Accounts Payable → open a posted bill |
 | 5. Stored materials on draws | **Done** | Construction Draws → open a draw → Lender form |
 | 6. Cash-basis income statement | **Done** (derived report) | Reporting → Financial Statements → Cash basis |
-| 7. Data import: opening balances, chart of accounts, budgets from CSV | **Planned** | — |
+| 7. Data import: chart of accounts, opening balances, budgets from CSV | **Done** | Administration → Data Import |
 
 - **Job cost as of a date.** The budget report takes an optional date. Ledger entries, bills (invoice date), payments,
   credits, contracts, change orders, budget revisions and potential change orders are cut off at it. A month-end accrual
@@ -491,9 +490,15 @@ started.
   payment spread over the bill's lines), revenue when the invoice is collected, any other entry only if it moved cash. Shown
   beside the accrual figures with a four-line bridge; the bridge's accrual column must equal accrual net income and its cash
   column cash-basis net income, and both are tested for every entity and period tried.
-- Six new commands (95 in total), in demo mode and database mode; migrations 0014 and 0015 (3 tables, 60 in total). The
+- **Data import.** Three importers, each read from a pasted or chosen CSV file with a row-by-row preview. Nothing changes
+  until Import is pressed, and each import goes in whole or not at all. Chart of accounts: adds accounts, never renames or
+  removes one. Opening balances: must balance to the cent (nothing is plugged), post one opening entry, and can be done
+  once per entity until that entry is reversed; rows on control accounts are allowed with a note that their tie-out will
+  differ until the detail is entered. Project budget: sets original budgets by cost code and refuses a line that already
+  has revisions. File content is stored as plain text and never interpreted.
+- Nine new commands (98 in total), in demo mode and database mode; migrations 0014 and 0015 (3 tables, 60 in total). The
   database keeps receipts and stored-material entries append-only and allows an allocation only to be marked reversed.
-- Tests (20): allocation entries, limits and reversal; stored materials in the lender form; the cash-basis statement
+- Tests (25): CSV reading, each importer's preview, all-or-nothing behavior and limits; allocation entries, limits and reversal; stored materials in the lender form; the cash-basis statement
   reconciles; the dated report equals the ledger at each date and is unchanged without a date; an accrual shows at
   month-end without moving the forecast; lag, holdback and what-if arithmetic; receipt limits and the approval block; plus
   the server and database path. All existing tie-outs and the cash flow check are still zero.
@@ -516,10 +521,16 @@ Limits, as built:
 - The cash-basis statement is a derived management report, not a second set of books, not a tax return, and not reviewed by
   a CPA. Payments are spread over a bill's lines in proportion; cost allocated to another entity counts for neither entity
   until settled; there is no cash-basis balance sheet.
+- Import covers three things only. Not imported: vendors, customers, open bills and invoices, contracts, retainage by
+  contract, fixed assets, bank history, cost codes, or another accounting system's export format. So a company moving in
+  with open payables or receivables would bring them in as opening balances on the control accounts and then enter the open
+  items by hand; until then those tie-outs show a difference. Files are limited to 500 rows and 500 KB. In the demo, imported
+  data is saved in the browser only.
 
 ## Planned (not started)
 
-Gap closure remainder (step 7): data import (opening balances, chart of accounts, budgets from CSV).
+Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
+another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
 Phase 4 (deferred): leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,

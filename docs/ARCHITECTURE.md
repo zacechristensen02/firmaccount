@@ -169,6 +169,9 @@ unsaved `rateShiftBps` option. `domain/purchaseOrders.ts` holds append-only `poR
 a pair of intercompany entries (source `bill_allocation`) to move part of a posted, non-project bill line to another entity,
 and keeps append-only `storedEntries` that `lenderApplication` reads for its stored-materials column. `domain/cashBasis.ts`
 is a pure function that derives a cash-basis income statement from payments, receipts and entries that moved cash.
+`domain/imports.ts` has three layers per importer: `read…` (CSV text to rows), `preview…` (rows checked against the books,
+no changes) and `import…` (a command that re-runs the preview and then calls the existing `createAccount`, `postEntry` or
+`setBudget`, or refuses the whole file).
 
 ## Month-end accruals (`domain/accruals.ts`)
 
