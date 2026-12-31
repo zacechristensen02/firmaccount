@@ -217,6 +217,14 @@ An `EntityTransfer` is split by `Entity.owners`. `transferCheck` is the single l
 `entity_transfer` and the counterparty entity on the equity and investment lines, which is what the consolidation
 eliminates on.
 
+## Reports (`domain/reports.ts`)
+
+`runReport(state, definition, asOf, reader)` turns a definition into a `ReportTable` (columns, rows, notes) by calling the
+same function the report's own page calls, after cutting the entity list down to what the reader can access. A numeric
+cell is an amount in cents; anything else is text. `SavedReport` and `ReportPackage` are definitions only. `recordPackage`
+stores a `PackageRun` with a fingerprint (a non-cryptographic hash of the tables), not the tables. The UI for these is
+`ui/pages/savedreports.tsx`; `ui/pages/reports.tsx` is the financial statements page.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -289,7 +297,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-82 tables in twenty-two files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+85 tables in twenty-three files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

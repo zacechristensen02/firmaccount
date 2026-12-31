@@ -9,6 +9,9 @@ import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants,
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
 import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
 import { runCommand } from '../src/commands';
+import { fingerprint, portfolioAnalytics, recordPackage, removePackage, removeReport, runPackage, runReport, savePackage, saveReport } from '../src/domain/reports';
+import { apAging } from '../src/domain/ap';
+import { postEntry } from '../src/domain/ledger';
 import { decideTransfer, ownerEntities, requestTransfer, transferCheck, transferTieOut, voidTransfer } from '../src/domain/transfers';
 import { balanceSheet } from '../src/domain/ledger';
 import { addCashPlanItem, entityCashForecast, portfolioCashForecast, removeCashPlanItem, setCashMinimum } from '../src/domain/portfolioCash';
@@ -478,6 +481,55 @@ describe('transfers between entities', () => {
   });
 });
 
+describe('portfolio analytics, saved reports and packages', () => {
+  const AS = '2026-12-31', all = () => s.entities.map((e) => e.id), rep = (name: string) => s.savedReports.find((r) => r.name === name)!, row = (t: ReturnType<typeof runReport>, label: string) => t.rows.find((r) => String(r.cells[0]).startsWith(label))!;
+  it('analytics take each figure from the page that owns it', () => {
+    const a = portfolioAnalytics(s, all(), AS), g = a.properties.find((p) => p.entity.id === 'E-GENEVA')!, f = a.properties.find((p) => p.entity.id === 'E-FREEDOM')!, rr = rentRoll(s, ['E-GENEVA'], AS);
+    expect(a.properties.map((p) => p.entity.id)).toEqual(['E-GENEVA', 'E-FREEDOM']); expect(g).toMatchObject({ leasedSf: rr.leasedSf, occupancyBps: rr.occupancyBps, monthlyRent: rr.monthlyRent, cash: unrestrictedCash(s, 'E-GENEVA'), minimumCash: usd(250000) });
+    expect(g.noiAnnualized).toBe(incomeStatement(s, ['E-GENEVA'], '2026-09-01', '2026-11-30').noi * 4); expect(g.debtService).toBe(usd(112025) * 12); expect(g.dscr).toBe(Math.round((g.noiAnnualized * 10000) / g.debtService));
+    expect(f.lowestCash.period).toBe('2027-09'); expect(f.covenants).toBeGreaterThan(0); expect(a.totals.leasedSf).toBe(249500); expect(a.totals.monthlyRent).toBe(usd(253000)); expect(a.totals.noiAnnualized).toBe(g.noiAnnualized + f.noiAnnualized);
+    expect(a.projects.map((p) => p.entity.id).sort()).toEqual(['E-PAYSON', 'E-VG']); for (const p of a.projects) { expect(p.forecastAtCompletion).toBe(p.actual + p.costToComplete); expect(p.percentCompleteBps).toBeLessThanOrEqual(10000); }
+    expect(portfolioAnalytics(s, ['E-GENEVA'], AS).totals.cash).toBe(unrestrictedCash(s, 'E-GENEVA')); expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+  it('a saved report is a definition that is rerun on the books, within the reader\'s access', () => {
+    const riley = U('U-RILEY'), taylor = U('U-TAYLOR'), is = runReport(s, rep('Geneva income statement, year to date'), AS, riley), actual = incomeStatement(s, ['E-GENEVA'], '2026-01-01', AS);
+    expect(is.title).toBe('Income statement'); expect(is.subtitle).toContain('Geneva Industrial SPE'); expect(row(is, 'Net operating income').cells[1]).toBe(actual.noi); expect(row(is, 'Net income').cells[1]).toBe(actual.netIncome); expect(row(is, 'Total revenue').cells[1]).toBe(usd(1379400));
+    const bs = runReport(s, rep('Consolidated balance sheet'), AS, riley), whole = balanceSheet(s, all(), AS); expect(row(bs, 'Total assets').cells[1]).toBe(whole.totalAssets); expect(row(bs, 'Liabilities and equity').cells[1]).toBe(whole.totalAssets); expect(bs.notes.join(' ')).toContain('eliminated');
+    const mine = runReport(s, rep('Consolidated balance sheet'), AS, taylor); expect(mine.subtitle).toContain('(3)'); expect(row(mine, 'Total assets').cells[1]).toBe(balanceSheet(s, ['E-GENEVA', 'E-FREEDOM', 'E-MGMT'], AS).totalAssets);
+    const rr = runReport(s, rep('Operating properties rent roll'), AS, riley); expect(row(rr, 'Total').cells[4]).toBe(usd(253000)); expect(rr.rows.length).toBe(6);
+    const hidden = runReport(s, { type: 'rent_roll', entityIds: ['E-GENEVA', 'E-PAYSON'], period: 'month' }, AS, taylor); expect(hidden.notes[0]).toContain('1 of the 2 entities'); expect(runReport(s, { type: 'trial_balance', entityIds: ['E-PAYSON'], period: 'month' }, AS, taylor).rows.length).toBe(0);
+    const bva = runReport(s, rep('Geneva budget vs actual'), AS, riley); expect(row(bva, 'Net operating income').cells.slice(1, 4)).toEqual([usd(1154100), usd(1145700), -usd(8400)]); expect(row(bva, '6100').cells[0]).toContain('over budget');
+    const tb = runReport(s, { type: 'trial_balance', entityIds: ['E-GENEVA'], period: 'month' }, AS, riley); expect(row(tb, 'Total').cells[1]).toBe(row(tb, 'Total').cells[2]);
+    const ap = runReport(s, { type: 'ap_aging', entityIds: [], period: 'month' }, AS, riley), cf = runReport(s, rep('Portfolio cash forecast'), AS, riley), q = runReport(s, { type: 'income_statement', entityIds: ['E-GENEVA'], period: 'quarter' }, AS, riley);
+    expect(row(ap, 'Total').cells[2]).toBe(apAging(s, all(), AS).reduce((x, b) => x + b.amount, 0)); expect(cf.columns.length).toBe(14); expect(row(cf, 'Ending cash').cells[12]).toBe(portfolioCashForecast(s, all(), AS).ending[11]); expect(q.subtitle).toContain('2026-09-01 to 2026-11-30');
+    postEntry(s, riley, { entityId: 'E-GENEVA', date: AS, memo: 'Late repair invoice', lines: [{ accountNumber: '6100', debit: usd(500) }, { accountNumber: '1000', credit: usd(500) }] });                                                                           // the books change; the saved report follows
+    expect(row(runReport(s, rep('Consolidated balance sheet'), AS, riley), 'Total assets').cells[1]).toBe(balanceSheet(s, all(), AS).totalAssets);
+  });
+  it('saving, removing and packaging follow the rules', () => {
+    const a = U('U-AVERY'), r = U('U-RILEY'), m = U('U-MORGAN'), def = { name: 'Freedom receivables', type: 'ar_aging' as const, entityIds: ['E-FREEDOM'], period: 'month' as const };
+    expect(s.savedReports.length).toBe(6); expect(s.reportPackages[0]).toMatchObject({ name: 'Month-end package', status: 'active' }); expect(s.reportPackages[0].reportIds.length).toBe(6);
+    expect(code(() => saveReport(s, a, { ...def, name: ' ' }))).toBe('name_required'); expect(code(() => saveReport(s, a, { ...def, type: 'tax_return' as never }))).toBe('bad_input'); expect(code(() => saveReport(s, a, { ...def, entityIds: ['E-FREEDOM', 'E-FREEDOM'] }))).toBe('bad_input');
+    expect(code(() => saveReport(s, U('U-TAYLOR'), { ...def, entityIds: ['E-PAYSON'] }))).toBe('forbidden_entity'); expect(code(() => saveReport(s, a, { ...def, name: 'portfolio analytics' }))).toBe('duplicate_name');
+    const mineM = saveReport(s, m, { ...def, name: 'Morgan trial balance', type: 'trial_balance' }), fr = saveReport(s, a, def);
+    expect(code(() => removeReport(s, a, { reportId: mineM.id }))).toBe('forbidden_role'); removeReport(s, m, { reportId: mineM.id }); expect(code(() => removeReport(s, r, { reportId: mineM.id }))).toBe('not_active');
+    expect(code(() => removeReport(s, r, { reportId: s.savedReports[0].id }))).toBe('in_use');
+    expect(code(() => savePackage(s, m, { name: 'x', reportIds: [fr.id] }))).toBe('forbidden_role'); expect(code(() => savePackage(s, a, { name: 'x', reportIds: [] }))).toBe('no_reports'); expect(code(() => savePackage(s, a, { name: 'x', reportIds: [mineM.id] }))).toBe('unknown_report');
+    expect(code(() => savePackage(s, a, { name: 'month-end package', reportIds: [fr.id] }))).toBe('duplicate_name');
+    const p = savePackage(s, a, { name: 'Lender package', reportIds: [fr.id, s.savedReports[2].id] }); savePackage(s, a, { packageId: p.id, name: 'Lender package', reportIds: [s.savedReports[2].id] }); expect(p.reportIds).toEqual([s.savedReports[2].id]); removeReport(s, a, { reportId: fr.id });
+    removePackage(s, a, { packageId: p.id }); expect(code(() => removePackage(s, a, { packageId: p.id }))).toBe('not_active'); expect(code(() => recordPackage(s, a, { packageId: p.id, asOf: AS }))).toBe('not_active');
+    expect(code(() => runCommand(s, a, 'report.save', { ...def, name: 'y', shared: true }))).toBe('bad_input');
+  });
+  it('a produced package is recorded with a fingerprint that changes when the figures do', () => {
+    const r = U('U-RILEY'), p = s.reportPackages[0], tables = runPackage(s, p, AS, r).map((x) => x.table), journal = JSON.stringify(s.journal);
+    expect(tables.map((t) => t.title)).toEqual(['Income statement', 'Operating budget vs actual', 'Rent roll', 'Balance sheet', 'Cash forecast, twelve months', 'Portfolio analytics']);
+    expect(code(() => recordPackage(s, U('U-MORGAN'), { packageId: p.id, asOf: AS }))).toBe('forbidden_role'); expect(code(() => recordPackage(s, r, { packageId: p.id, asOf: 'yesterday' }))).toBe('bad_date');
+    const run = recordPackage(s, r, { packageId: p.id, asOf: AS, note: 'December close' }); expect(run).toMatchObject({ reportCount: 6, producedBy: 'U-RILEY', asOf: AS, note: 'December close' }); expect(run.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    expect(run.fingerprint).toBe(fingerprint(tables)); expect(fingerprint(runPackage(s, p, AS, r).map((x) => x.table))).toBe(run.fingerprint); expect(JSON.stringify(s.journal)).toBe(journal);
+    expect(fingerprint(runPackage(s, p, AS, U('U-TAYLOR')).map((x) => x.table))).not.toBe(run.fingerprint);                    // a narrower view is a different package
+    postEntry(s, r, { entityId: 'E-GENEVA', date: AS, memo: 'Late repair invoice', lines: [{ accountNumber: '6100', debit: usd(500) }, { accountNumber: '1000', credit: usd(500) }] }); expect(fingerprint(runPackage(s, p, AS, r).map((x) => x.table))).not.toBe(run.fingerprint); expect(s.packageRuns.length).toBe(1);
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -489,7 +541,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql', '0021_phase4_portfolio_cash.sql', '0022_phase4_entity_transfers.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql', '0021_phase4_portfolio_cash.sql', '0022_phase4_entity_transfers.sql', '0023_phase4_saved_reports.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -610,5 +662,20 @@ describe('investor equity through the server and database', () => {
     expect((await run('riley', 'transfer.void', { transferId: v.id, date: '2027-01-16', reason: 'Draw delayed' })).ok).toBe(true);
     st = await readState(db, ORG); expect(st.entityTransfers.find((t) => t.id === v.id)).toMatchObject({ status: 'void', voidReason: 'Draw delayed' }); expect(st.entityTransfers.find((t) => t.id === v.id)!.voidJeIds!.length).toBe(3); expect(unrestrictedCash(st, 'E-VG')).toBe(before);
     expect((await run('avery', 'transfer.request', { entityId: 'E-DEP', kind: 'distribution', date: '2027-01-20', total: usd(1000), memo: 'x' })).ok).toBe(false);
+  });
+  it('saved reports, packages and production records are commands, guarded by the database', async () => {
+    let st = await readState(db, ORG); expect(st.savedReports.length).toBe(6); expect(st.savedReports[2]).toMatchObject({ type: 'rent_roll', entityIds: ['E-GENEVA', 'E-FREEDOM'], period: 'month', status: 'active' }); expect(st.reportPackages[0].reportIds.length).toBe(6);
+    expect((await run('avery', 'report.save', { name: 'Freedom receivables', type: 'ar_aging', entityIds: ['E-FREEDOM'], period: 'month' })).ok).toBe(true); expect((await run('avery', 'report.save', { name: 'freedom receivables', type: 'ar_aging', entityIds: [], period: 'month' })).ok).toBe(false);
+    st = await readState(db, ORG); const fr = st.savedReports.find((r) => r.name === 'Freedom receivables')!;
+    expect((await run('avery', 'package.save', { name: 'Lender package', reportIds: [fr.id, st.savedReports[2].id] })).ok).toBe(true); expect((await run('avery', 'report.remove', { reportId: fr.id })).ok).toBe(false);
+    st = await readState(db, ORG); const pk = st.reportPackages.find((p) => p.name === 'Lender package')!; expect(pk.reportIds).toEqual([fr.id, st.savedReports[2].id]);
+    expect((await run('riley', 'package.record', { packageId: pk.id, asOf: '2026-12-31', note: 'For the lender' })).ok).toBe(true);
+    st = await readState(db, ORG); const runRow = st.packageRuns[0]; expect(runRow).toMatchObject({ packageId: pk.id, reportCount: 2, producedBy: 'U-RILEY', asOf: '2026-12-31' });
+    expect(runRow.fingerprint).toBe(fingerprint(runPackage(st, pk, '2026-12-31', st.users.find((u) => u.id === 'U-RILEY')!).map((x) => x.table)));
+    await expect(pg.query(`update package_runs set note = 'x' where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed/); await expect(pg.query(`delete from package_runs where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`update saved_reports set period = 'ytd' where org_id = $1 and id = $2`, [ORG, fr.id])).rejects.toThrow(/cannot be edited/); await expect(pg.query(`delete from saved_reports where org_id = $1 and id = $2`, [ORG, fr.id])).rejects.toThrow(/cannot be deleted/);
+    await expect(pg.query(`update report_packages set report_ids = '["nope"]' where org_id = $1 and id = $2`, [ORG, pk.id])).rejects.toThrow(/not saved/);
+    expect((await run('avery', 'package.save', { packageId: pk.id, name: 'Lender package', reportIds: [st.savedReports[2].id] })).ok).toBe(true); expect((await run('avery', 'report.remove', { reportId: fr.id })).ok).toBe(true);
+    expect((await run('avery', 'package.remove', { packageId: pk.id })).ok).toBe(true); st = await readState(db, ORG); expect(st.reportPackages.find((p) => p.id === pk.id)!.status).toBe('removed'); expect(st.packageRuns.length).toBe(1);
   });
 });

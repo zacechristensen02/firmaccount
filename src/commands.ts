@@ -11,6 +11,7 @@ import { receiveOnPo } from './domain/purchaseOrders';
 import { approveCam, billMonth, createLease, discardCam, endLease, prepareCam } from './domain/leases';
 import { recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from './domain/debt';
 import { setWaterfallTerms } from './domain/waterfall';
+import { recordPackage, removePackage, removeReport, savePackage, saveReport } from './domain/reports';
 import { decideTransfer, requestTransfer, voidTransfer } from './domain/transfers';
 import { addCashPlanItem, removeCashPlanItem, setCashMinimum } from './domain/portfolioCash';
 import { approveOperatingBudget, discardOperatingBudget, saveOperatingBudget, setVarianceNote } from './domain/opBudget';
@@ -175,6 +176,11 @@ export const COMMANDS: Record<string, Command> = {
   'transfer.request': { shape: { entityId: 's', kind: 's', date: 's', total: 'i', memo: 's' }, run: (s, a, i) => requestTransfer(s, a, i as any) },
   'transfer.decide': { shape: { transferId: 's', approve: 'b', note: 's?', date: 's?' }, run: (s, a, i) => decideTransfer(s, a, i as any) },
   'transfer.void': { shape: { transferId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidTransfer(s, a, i as any) },
+  'report.save': { shape: { name: 's', type: 's', entityIds: 'a', period: 's' }, run: (s, a, i) => saveReport(s, a, i as any) },
+  'report.remove': { shape: { reportId: 's' }, run: (s, a, i) => removeReport(s, a, i as any) },
+  'package.save': { shape: { packageId: 's?', name: 's', reportIds: 'a' }, run: (s, a, i) => savePackage(s, a, i as any) },
+  'package.remove': { shape: { packageId: 's' }, run: (s, a, i) => removePackage(s, a, i as any) },
+  'package.record': { shape: { packageId: 's', asOf: 's', note: 's?' }, run: (s, a, i) => recordPackage(s, a, i as any) },
   'distribution.void': { shape: { distributionId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidDistribution(s, a, i as any) },
   'po.receive': { shape: { contractId: 's', costCodeId: 's', date: 's', amount: 'i', note: 's?' }, run: (s, a, i) => receiveOnPo(s, a, i as any) },
   'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },

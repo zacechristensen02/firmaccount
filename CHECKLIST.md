@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 303 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 308 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 46 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 51 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,7 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls), E (operating budgets), F (portfolio cash forecast) and G (transfers between entities) follow below. Not started: saved reports, portfolio analytics.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls), E (operating budgets), F (portfolio cash forecast), G (transfers between entities) and H (analytics, saved reports and packages) follow below.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -822,6 +822,39 @@ Limits, as built:
 - Entities with outside investors are not covered here; they use Capital Calls and Distributions.
 - The forecast still does not decide transfers for you: it shows requested ones, not what would be needed to cover a shortfall.
 
+## Phase 4, part H — portfolio analytics, saved reports and packages (branch `phase-4`)
+
+Steps 1–3 are built. None of this adds accounting: every figure comes from a function another page already uses.
+A management summary, **not reviewed by a CPA**, and not a valuation or lender report.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Portfolio analytics | **Done** | Reporting → Portfolio Analytics |
+| 2. Saved reports | **Done** (nine standard reports) | Reporting → Saved Reports and Packages |
+| 3. Report packages and a record of production | **Done** (print view; no files) | same page, Packages tab |
+
+- **Analytics.** Operating properties: occupancy, rent, lease term left, annualized NOI, debt, coverage, debt yield, loan
+  to estimated value, cash, lowest forecast cash against the minimum, and covenants passing or failing. Projects: budget,
+  cost to date, cost to complete, forecast at completion, variance, loan available.
+- **Saved reports.** A name, one of nine reports (income statement, balance sheet, trial balance, operating budget vs
+  actual, rent roll, payables aging, receivables aging, cash forecast, portfolio analytics), the entities, and a period
+  counted back from the as-of date. It holds no figures: opening it runs it on the books as they stand. Each reader sees
+  only the entities they have access to, and the report says when some were left out. Not edited; removed and saved again.
+- **Packages.** A named set of saved reports opened together, with a print view. "Record as produced" stores who, when,
+  as of what date, and a fingerprint of the figures; a later run shows whether the figures are the same.
+- Five new commands (136 in total), in demo mode and database mode; migration 0023 (3 tables, 85 in total). The database
+  keeps saved reports from being edited or deleted, packages pointing at saved reports, and the production log append-only.
+- Tests (5): analytics against the pages they come from; each report against its source and the reader's access; the rules;
+  the fingerprint; and the server and database path. All existing tie-outs are still zero.
+- Demo figures moved: none. Six saved reports and a "Month-end package" are seeded as definitions.
+
+Limits, as built:
+- The reports are the standard ones. There is no builder for custom columns, formulas, filters or comparisons between periods.
+- No PDF or Excel file is produced and nothing is sent to anyone; printing is the browser's Print command, and tables copy as CSV.
+- A production record does not store the figures. The fingerprint detects a change; it does not say what changed.
+- NOI is the last three complete months times four, not a twelve-month figure. No IRR, equity multiple or other returns.
+- Saved reports are visible to everyone in the organization (the definitions, not figures outside their access).
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
@@ -829,7 +862,7 @@ another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
 Phase 4 remainder: waterfalls beyond a single preferred return and promote,
-loans and uneven contributions between entities, portfolio analytics, custom saved reports.
+loans and uneven contributions between entities, a custom report builder, PDF and Excel export.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
 notification delivery.

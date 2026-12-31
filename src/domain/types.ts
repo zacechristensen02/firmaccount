@@ -313,6 +313,14 @@ export interface EntityTransfer {
   status: 'requested' | 'posted' | 'rejected' | 'void'; requestedBy: ID; requestedAt: string; decidedBy?: ID; decidedAt?: string; decisionNote?: string;
   postDate?: ISODate; jeIds?: ID[]; voidedBy?: ID; voidReason?: string; voidJeIds?: ID[]; simulated: true;
 }
+export type ReportType = 'income_statement' | 'balance_sheet' | 'trial_balance' | 'budget_vs_actual' | 'rent_roll' | 'ap_aging' | 'ar_aging' | 'cash_forecast' | 'portfolio';
+export type ReportPeriod = 'month' | 'quarter' | 'ytd';
+/** A named report definition: which report, which entities and which period relative to the as-of date. It holds no figures; opening it runs the report on the books as they stand. */
+export interface SavedReport { id: ID; name: string; type: ReportType; /** empty means every entity the reader can see */ entityIds: ID[]; period: ReportPeriod; status: 'active' | 'removed'; createdBy: ID; createdAt: string; removedBy?: ID; removedAt?: string }
+/** A named set of saved reports produced together, such as a month-end or lender package. */
+export interface ReportPackage { id: ID; name: string; reportIds: ID[]; status: 'active' | 'removed'; createdBy: ID; createdAt: string; removedBy?: ID; removedAt?: string }
+/** A record that a package was produced: who, when, as of what date, and a fingerprint of the figures so a later run can be compared. The figures themselves are not stored. */
+export interface PackageRun { id: ID; packageId: ID; asOf: ISODate; reportCount: number; fingerprint: string; note?: string; producedBy: ID; producedAt: string }
 /** A cash receipt or payment a person expects and wants in the cash forecast. A plan only: it posts nothing and pays nothing. */
 export interface CashPlanItem { id: ID; entityId: ID; date: ISODate; direction: 'in' | 'out'; amount: Cents; description: string; status: 'active' | 'removed'; createdBy: ID; createdAt: string; removedBy?: ID; removedAt?: string }
 /** The unrestricted cash an entity is meant to keep on hand; the forecast flags months that end below it. */
@@ -357,7 +365,7 @@ export interface State {
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
-  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[]; cashPlanItems: CashPlanItem[]; cashMinimums: CashMinimum[]; entityTransfers: EntityTransfer[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[]; cashPlanItems: CashPlanItem[]; cashMinimums: CashMinimum[]; entityTransfers: EntityTransfer[]; savedReports: SavedReport[]; reportPackages: ReportPackage[]; packageRuns: PackageRun[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }
