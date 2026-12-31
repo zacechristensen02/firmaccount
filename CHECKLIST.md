@@ -710,8 +710,8 @@ Import remainder: vendors, customers, open bills and invoices, contracts, fixed 
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 remainder: operating expense budgets, waterfalls beyond a single preferred return and promote, and
-preferred returns, capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
+Phase 4 remainder: operating expense budgets, waterfalls beyond a single preferred return and promote,
+capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
 notification delivery.
