@@ -6,6 +6,7 @@ import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
 import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
+import { clearSpread, saveSpread, setCommittedEquity, setFundingRule } from './domain/cashForecast';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
 import { addChangeOrder, clearForecastOverride, createContract, createProject, decideChangeOrder, overrideForecast, reviseBudget, setBudget } from './domain/projects';
@@ -128,6 +129,11 @@ export const COMMANDS: Record<string, Command> = {
   'budget.rejectTransfer': { shape: { transferId: 's', reason: 's' }, run: (s, a, i) => rejectBudgetTransfer(s, a, i as any) },
   'budget.markBoughtOut': { shape: { projectId: 's', costCodeId: 's', complete: 'b' }, run: (s, a, i) => markBoughtOut(s, a, i as any) },
   'project.setContingencyAlert': { shape: { projectId: 's', bps: 'i' }, run: (s, a, i) => setContingencyAlert(s, a, i as any) },
+  // ---- Cash forecast. Projections only: nothing here posts to the ledger or changes the budget or commitments.
+  'forecast.spread': { shape: { projectId: 's', costCodeId: 's', mode: 's', startPeriod: 's', endPeriod: 's', months: 'a?' }, run: (s, a, i) => saveSpread(s, a, i as any) },
+  'forecast.clearSpread': { shape: { projectId: 's', costCodeId: 's' }, run: (s, a, i) => clearSpread(s, a, i as any) },
+  'loan.setFundingRule': { shape: { loanId: 's', rule: 's', shareBps: 'i?' }, run: (s, a, i) => setFundingRule(s, a, i as any) },
+  'project.setCommittedEquity': { shape: { projectId: 's', amount: 'i' }, run: (s, a, i) => setCommittedEquity(s, a, i as any) },
   // Records what an AI agent suggested and what the person did with it. Writes nothing else.
   'ai.log': { shape: { agent: 's', subject: 's', recommendation: 's', confidence: 'n', outcome: 's' },
     run: (s, _a, i) => { if (!['accepted', 'modified', 'rejected', 'info'].includes(i.outcome)) throw new DomainError('bad_input', 'ai.log: unknown outcome'); s.aiLog.push({ id: nextId(s, 'AI'), at: new Date().toISOString(), agent: i.agent.slice(0, 80), subject: i.subject.slice(0, 200), recommendation: i.recommendation.slice(0, 500), confidence: Math.max(0, Math.min(1, i.confidence)), outcome: i.outcome }); return null; } },

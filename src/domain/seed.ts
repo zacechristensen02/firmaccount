@@ -6,10 +6,11 @@ import { applyCredit, approveCredit, createCredit, setComplianceRule, voidPaymen
 import { createCustomer, createInvoice, receivePayment } from './ar';
 import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransfer } from './banking';
 import { approveBudgetTransfer, convertPotential, markBoughtOut, proposeBudgetTransfer, raisePotential } from './commitments';
+import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
-import { addChangeOrder, createContract, createProject, decideChangeOrder, setBudget } from './projects';
+import { addChangeOrder, createContract, createProject, decideChangeOrder, setBudget, budgetReport } from './projects';
 import { createDraw, fundDraw, lenderApproveDraw, submitDraw } from './draws';
 import { postDepreciation, depreciationPreview, registerAsset } from './fixedAssets';
 import { interestPreview, postInterest } from './interest';
@@ -320,6 +321,18 @@ export function seedState(): State {
   approveCredit(s, morgan, { creditId: back.id });
   // Compliance: the W-9 rule is tightened from "warn" to "block" in December, which puts Clearview Janitorial (no W-9) on hold.
   setComplianceRule(s, riley, { rule: 'w9', mode: 'block' });
+
+  // ---------- Cash forecast for Payson (projections only; nothing here posts) ----------
+  // Owners have committed $4.8M of equity, and the lender funds only after that equity is in.
+  setCommittedEquity(s, riley, { projectId: payson, amount: usd(4800000) });
+  setFundingRule(s, riley, { loanId: 'LOAN-PAYSON', rule: 'equity_first' });
+  // The schedule: tilt-up panels are spread by hand (heavy in January), the trades that follow get their own windows,
+  // and every other cost code is left on the default even spread to target completion.
+  const NOW = '2026-12', toGo = (c: string) => budgetReport(s, payson).rows.find((r) => r.costCode.code === c)!.toComplete;
+  saveSpread(s, morgan, { projectId: payson, costCodeId: cc('04-300'), mode: 'manual', startPeriod: '2027-01', endPeriod: '2027-03',
+    months: [{ period: '2027-01', amount: usd(610000) }, { period: '2027-02', amount: usd(470000) }, { period: '2027-03', amount: toGo('04-300') - usd(1080000) }] }, NOW);
+  for (const [c, from, to] of [['04-200', '2027-01', '2027-02'], ['05-100', '2027-02', '2027-04'], ['06-100', '2027-03', '2027-06'], ['06-200', '2027-03', '2027-06'], ['06-300', '2027-03', '2027-05'], ['06-400', '2027-04', '2027-06'], ['07-100', '2027-06', '2027-08'], ['07-200', '2027-07', '2027-08']])
+    saveSpread(s, morgan, { projectId: payson, costCodeId: cc(c), mode: 'even', startPeriod: from, endPeriod: to }, NOW);
 
   // An auto-reversing accrual left for a person to review on the Recurring Entries page (nothing is posted for it here).
   createTemplate(s, riley, { entityId: 'E-MGMT', name: 'Unbilled software subscriptions', memo: 'Accrue software subscriptions not yet invoiced', frequency: 'monthly', dayOfMonth: 15, startPeriod: '2026-12', autoReverse: true,

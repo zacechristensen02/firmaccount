@@ -117,6 +117,8 @@ export interface Project {
   placedInServiceDate?: ISODate; disposition?: 'operating' | 'held_for_sale';
   /** Warn when remaining contingency is below this share of cost still to complete, in basis points. Default 500 (5%). */
   contingencyAlertBps?: number;
+  /** Equity the owners have committed to the project, entered by a person. When not set, the forecast assumes budget less loan commitment. */
+  committedEquity?: Cents;
 }
 export type CostCategory = 'land' | 'soft' | 'hard' | 'financing' | 'contingency';
 export interface CostCode { id: ID; code: string; name: string; category: CostCategory }
@@ -212,9 +214,18 @@ export interface BudgetTransfer {
   status: 'pending' | 'approved' | 'rejected'; proposedBy: ID; decidedBy?: ID; decidedAt?: string; note?: string;
 }
 
+/** How one cost code's cost still to come is spread over future months. A forecast record: it posts nothing. */
+export interface CostSpread {
+  id: ID; projectId: ID; entityId: ID; costCodeId: ID; /** even = equal months between start and end; manual = amounts typed in; default = cleared, back to the automatic even spread */ mode: 'even' | 'manual' | 'default';
+  startPeriod: string; endPeriod: string; months: { period: string; amount: Cents }[];
+  /** the cost to complete these months were built to add up to */ basis: Cents; updatedBy: ID; updatedAt: string;
+}
+
 export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
+  /** How projected draws are split between loan and equity. Used by the cash forecast only; it does not control real draws. Default equity_first. */
+  fundingRule?: 'equity_first' | 'loan_share'; /** for loan_share: the loan's part of each month's funding, in basis points */ loanShareBps?: number;
 }
 export interface Property {
   id: ID; entityId: ID; name: string; type: string; sf: number;
@@ -241,7 +252,7 @@ export interface State {
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
-  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[];
+  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

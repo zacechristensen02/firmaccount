@@ -10,6 +10,8 @@ import type { ID, InterestAccrual, InterestSegment, ISODate, Loan, Project, Stat
 
 /** Day-count convention: actual days in the month over a 360-day year, the usual basis for construction loans. */
 export const DAY_BASIS = 360;
+/** Interest on a balance held for a number of days: balance × rate × days ÷ 360, rounded to the cent. */
+export const interestFor = (balance: Cents, rateBps: number, days: number): Cents => (balance > 0 ? Math.round((balance * rateBps * days) / (10000 * DAY_BASIS)) : 0);
 export const isPeriod = (p: string): boolean => /^\d{4}-(0[1-9]|1[0-2])$/.test(p);
 export const periodStart = (p: string): ISODate => `${p}-01`;
 export const periodEnd = (p: string): ISODate => { const [y, m] = p.split('-').map(Number); return `${p}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -47,7 +49,7 @@ export function interestPreview(s: State, loanId: ID, period: string, rateBps?: 
     if (last && last.balance === balance && last.capitalized === capitalized) { last.toDate = day; last.days++; }
     else segments.push({ fromDate: day, toDate: day, days: 1, balance, interest: 0, capitalized });
   }
-  for (const g of segments) g.interest = g.balance > 0 ? Math.round((g.balance * rate * g.days) / (10000 * DAY_BASIS)) : 0;
+  for (const g of segments) g.interest = interestFor(g.balance, rate, g.days);
   const sum = (f: (g: InterestSegment) => boolean) => segments.filter(f).reduce((a, g) => a + g.interest, 0);
   const amount = sum(() => true), capitalized = sum((g) => g.capitalized);
   const later = s.interestAccruals.find((a) => a.loanId === loanId && a.period > period);

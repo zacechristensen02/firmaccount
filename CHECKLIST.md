@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 191 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 204 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests and 22 commitment control tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests and 13 cash forecast tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -322,9 +322,61 @@ Demo figures that moved: Payson budget by cost code, and one more bill awaiting 
 $482,000. Total budget ($14,020,000), forecast ($14,065,000), variance (−$45,000), commitments and every ledger balance
 are unchanged. Approving the waiting transfer brings the forecast to $14,020,000 and the variance to zero.
 
+## Loan and cash forecast (branch `loan-forecast`)
+
+Steps 1–3 are built; steps 4–5 are not started. **Everything here is a planning projection, not a lender calculation, and
+has not been reviewed by a CPA. A lender's own in-balance test may differ.** Nothing in this build posts to the general
+ledger, changes the budget or changes commitments; each tab says so.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Monthly cost to complete | **Done** | Development → Cash Forecast → Monthly cost |
+| 2. Projected funding | **Done** | Development → Cash Forecast → Projected funding |
+| 3. Interest reserve | **Done** | Development → Cash Forecast → Interest reserve |
+| 4. Loan-in-balance test | **Planned** (not started) | — |
+| 5. Sources and uses statement | **Planned** (not started) | — |
+
+- **Monthly cost.** Each cost code's cost to complete is placed in months. With nothing saved, it is spread evenly from
+  the current month to target completion and follows the forecast. A project manager, controller or executive can save a
+  spread: even between two chosen months, or each month typed by hand. Saved months must equal the cost to complete to the
+  cent or the save is refused. When the cost to complete later changes, or saved months fall into the past, the spread is
+  **flagged and left exactly as saved**; the difference is shown and counted as "not placed in a month" until a person
+  re-spreads it. Nothing is rescaled. Past months show incurred cost from the ledger beside the projection.
+- **Projected funding.** Per future month: cost to be paid, retainage withheld and released, the equity part, the loan
+  part, and any shortfall. Equity + loan + shortfall equals the amount to be paid every month. A funding rule per loan
+  (equity first until committed equity is in, or a fixed loan share) is set by a controller or executive and is used only
+  for this projection. Projected loan funding plus projected interest never exceeds remaining availability. Committed
+  equity is entered by a controller or executive; until it is, budget less loan commitment is assumed and labeled as
+  assumed. Equity contributed to date is project cost paid that loan draws did not fund.
+- **Interest reserve.** Monthly interest on the projected balance at the rate on file, using the same actual/360 function
+  as posted interest, compared with what is left in the Financing Costs budget. Shows the month the reserve runs out or the
+  surplus at completion.
+- Four new commands (84 in total), in demo mode and database mode; migration 0012 (2 tables, 55 in total). The database
+  itself refuses a saved spread whose months do not equal its basis or fall outside its range.
+- Tests (13): months equal cost to complete; a changed forecast is flagged, not rescaled; loan funding never exceeds
+  availability; loan plus equity plus shortfall equals cost to be paid each month; projected interest equals the existing
+  interest calculation for a month with a known balance; forecast commands leave the ledger and budget untouched; plus the
+  server and database path. All existing tie-outs and the cash flow check are still zero.
+- Demo figures moved: none in the ledger or the statements. New forecast records only (Payson: nine saved spreads, one by
+  hand on Tilt-Up; equity-first rule; $4,800,000 committed equity).
+
+Assumptions and limits of the projection, as built:
+- Cost is paid in the month it is projected (no payment lag). Bills already approved are paid in the first month.
+- Retainage is withheld at each contract's rate on its cost codes and all released in the final month.
+- Interest: a full month on the opening balance plus half a month on that month's loan funding; no rate changes even on a
+  floating loan; interest is added to the loan. Interest for past months not yet posted is included in the first month.
+- Financing cost codes are left out of projected cost and replaced by projected interest, so loan fees still to come on
+  those codes are not projected. "Reserve remaining" is the whole remaining Financing Costs budget, fees included.
+- Under the fixed-share rule the loan does not pick up the balance when equity runs out; the difference shows as a shortfall.
+- Open potential change orders are not in the projection (they come in with the in-balance test, step 4).
+- "This month" comes from the computer's clock, so the demo's saved spreads will be flagged as needing a re-spread once
+  the months they use have passed.
+- One construction loan per project is projected. No draw timing, lender fees, or equity calls by investor.
+
 ## Planned (not started)
 
-Phase 2 remainder: lender draw templates, purchase-order matching, monthly forecast cash-flow curves.
+Loan and cash forecast remainder: the loan-in-balance test and the sources and uses statement (steps 4–5).
+Phase 2 remainder: lender draw templates, purchase-order matching, payment lag and charted curves in the cash forecast.
 Phase 3 remainder: cash-basis reporting, non-calendar fiscal years, close checklist, noncontrolling interests.
 Phase 4: leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,
 distributions, investor accounts, waterfalls, cash-flow forecasting, portfolio analytics, custom saved reports.

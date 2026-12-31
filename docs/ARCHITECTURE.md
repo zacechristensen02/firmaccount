@@ -144,6 +144,18 @@ Budget and planning records; nothing here reaches the ledger.
 - **Contingency** is derived from the budget log and the cost report each time; nothing about it is stored except the
   project's alert level.
 
+
+## Cash forecast (`domain/cashForecast.ts`)
+
+Projection only. The saved inputs are `costSpreads` (months per cost code, with the cost to complete they were built for
+as `basis`), `Loan.fundingRule` / `loanShareBps`, and `Project.committedEquity`. Everything else is computed on read:
+`spreadView` and `monthlyCost` place cost to complete (from `budgetReport`) in months and flag a saved spread whose basis
+no longer equals the cost to complete; `fundingForecast` walks the months, splitting each month's payments between equity
+and loan under the rule, capping loan funding plus interest at availability, and projecting interest with `interestFor`
+from `domain/interest.ts` (the function posted interest uses). No function in this module calls `postEntry` or writes a
+budget, commitment or draw. A cleared spread is kept as an emptied `mode: 'default'` record rather than deleted, because
+the database layer saves changes by comparing records and has no delete path.
+
 ## Authorization
 
 `core.ts` — every domain operation calls `assertAccess(user, entityId)` and `assertRole(user, action, ...roles)` before
@@ -190,7 +202,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-53 tables in eleven files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+55 tables in twelve files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

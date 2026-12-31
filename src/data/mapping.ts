@@ -40,6 +40,7 @@ export const COLLECTIONS: Collection[] = [
   { key: 'budgetLines', table: 'budget_lines', children: [{ field: 'revisions', table: 'budget_revisions', fk: 'budget_line_id', mode: 'append' }] },
   { key: 'contracts', table: 'contracts', children: [{ field: 'lines', table: 'contract_lines', fk: 'contract_id', mode: 'replace' }] },
   { key: 'changeOrders', table: 'change_orders' },
+  { key: 'costSpreads', table: 'cost_spreads', children: [{ field: 'months', table: 'cost_spread_months', fk: 'spread_id', mode: 'replace' }] },
   { key: 'potentialChanges', table: 'potential_changes' },
   { key: 'budgetTransfers', table: 'budget_transfers' },
   { key: 'journal', table: 'journal_entries', frozen: true, children: [{ field: 'lines', table: 'journal_lines', fk: 'entry_id', mode: 'append' }],
