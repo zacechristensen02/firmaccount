@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 282 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 289 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 25 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 32 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,7 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt) and C (leases and CAM) follow below. Not started: operating budgets, waterfalls, portfolio forecasting, saved reports.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM) and D (waterfalls) follow below. Not started: operating budgets, portfolio forecasting, saved reports.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -658,13 +658,59 @@ Limits, as built:
 - The security deposit is a recorded term; receiving or refunding it is a journal entry. No late fees. No invoice delivery.
 - Operating expense budgets are not built yet.
 
+## Phase 4, part D — waterfalls and preferred returns (branch `phase-4`)
+
+Steps 1–3 are built. The terms are what a person typed in, not a reading of an operating agreement; the method follows
+common practice for a simple preferred-return waterfall and **has not been reviewed by a CPA or counsel**.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Waterfall terms for an entity | **Done** | Real Estate → Waterfall and Preferred Return |
+| 2. Preferred return statement | **Done** (computed, posts nothing) | same page |
+| 3. Distributions divided by the waterfall | **Done** (payment is simulated) | Real Estate → Distributions |
+
+- **Terms.** One set per entity: an annual preferred return, the date capital on record starts earning, an optional
+  catch-up, a promote, and which investor is the sponsor. Set by a controller or executive. The tier order is fixed:
+  preferred return owed, capital not yet returned, the catch-up, then the promote with the rest shared by ownership.
+  Terms cannot be changed once a distribution has been divided under them.
+- **Preferred return.** Simple interest on unreturned capital by the day over 365, not compounded, from the day capital
+  was received until the day it is paid back. The statement shows capital contributed, returned and unreturned, and
+  preferred return accrued, paid and owed for each investor, with the periods behind each figure. It is not a liability
+  in the ledger.
+- **Distributions.** For an entity with terms in use, a distribution is divided tier by tier as of its date and the tier
+  amounts are saved with it. Approval and payment work as before (an executive who did not propose it; a controller
+  records payment), and the payment posts the same entry, Dr Distributions / Cr cash. One waterfall distribution is open
+  at a time and they go in date order, because each is divided from the ones paid before it. A distribution is refused at
+  approval or payment if capital or distributions on record changed after it was divided.
+- **Try an amount.** A calculator on the waterfall page shows how far any amount reaches through the tiers. It saves nothing.
+- One new command (`waterfall.setTerms`, 121 in total), in demo mode and database mode; migration 0019 (1 table, 75 in
+  total, and tier columns on distributions). The database keeps terms fixed once used, each line's parts equal to its
+  amount, the lines equal to each tier, the tiers equal to the total, and one open waterfall distribution per entity.
+- Tests (7): the exact split and the daily accrual; an amount through every tier; the catch-up reaching the promote share
+  of profit; two distributions in order with capital returned; the rules and a stale division; commands; and the server
+  and database path. All existing tie-outs are still zero.
+- Demo figures moved: none in the ledger. Duke Equity Partners now has fictional terms (8% preferred return from
+  1 July 2026, no catch-up, 20% promote to the sponsor). The proposed $120,000 distribution is now divided by the
+  waterfall, all to preferred return; the three investors' amounts are the same as before ($60,000, $36,000, $24,000).
+
+Limits, as built:
+- One preferred return rate, simple and cumulative. No compounding, IRR or equity-multiple hurdles, more than one promote
+  tier, classes of investor with different terms, clawback or sponsor true-up, and no choice of tier order.
+- Terms cannot be amended part-way through; they can only be changed while no distribution has used them.
+- The waterfall divides cash. Book income is still shared by ownership percentage on Investor Accounts; there is no
+  income allocation by the waterfall and nothing here is a tax allocation.
+- A distribution of profit paid before the terms were in use is counted as preferred return paid.
+- Capital returned through the waterfall posts to Distributions (3100) like any other distribution, not to Contributed
+  Capital (3000).
+- Entities owned by other entities in the books (the property entities) are still not covered.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 remainder: operating expense budgets, waterfalls and
+Phase 4 remainder: operating expense budgets, waterfalls beyond a single preferred return and promote, and
 preferred returns, capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,

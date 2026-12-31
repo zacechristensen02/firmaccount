@@ -186,6 +186,15 @@ tables are unchanged). `prepareCam` reads recoverable expenses from the ledger a
 tenants over-billed, which `billMonth` then nets against later estimates. Field names avoid SQL reserved words
 (`startDate`, `fromDate`) because the row mapping builds column lists without quoting.
 
+## Waterfall (`domain/waterfall.ts`)
+
+`WaterfallTerms` is one record per entity. `waterfallPositions` rebuilds each investor's capital balance over time from
+commitments, capital receipts and paid distributions and accrues the preferred return by the day; nothing is stored.
+`waterfallAllocation` is a pure read that divides an amount through the tiers using `prorate` (exact integer split,
+leftover cents to the largest fractions). `proposeDistribution` in `equity.ts` calls it when the entity has terms and saves
+the tier amounts on the distribution and its lines; `waterfallStale` re-runs it at approval and payment. The module does
+not import `equity.ts`, so the dependency runs one way.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -258,7 +267,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-74 tables in eighteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+75 tables in nineteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

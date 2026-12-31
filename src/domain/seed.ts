@@ -12,6 +12,7 @@ import { receiveOnPo } from './purchaseOrders';
 import { recordStored } from './allocations';
 import { setCovenant, setLoanTerms } from './debt';
 import { createLease, prepareCam } from './leases';
+import { setWaterfallTerms } from './waterfall';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -396,7 +397,9 @@ export function seedState(): State {
     setCommitment(s, riley, { entityId: dep, investorId: sponsor, committed: usd(1600000), ownershipBps: 2000, date: '2026-06-30', openingContributed: usd(1027000) });
     const c1 = createCapitalCall(s, riley, { entityId: dep, date: '2026-12-20', dueDate: '2027-01-10', purpose: 'Equity for the Valley Grove construction start', total: usd(500000) });
     issueCapitalCall(s, jordan, { callId: c1.id });
-    proposeDistribution(s, riley, { entityId: dep, date: '2026-12-28', kind: 'profit', total: usd(120000), memo: 'Fourth-quarter distribution of operating cash' }); }
+    // Waterfall terms for the vehicle: 8% preferred return, capital back, then 20% to the sponsor. Entered by a person; fictional.
+    setWaterfallTerms(s, riley, { entityId: dep, active: true, prefRateBps: 800, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: sponsor, note: 'Fictional terms for the demonstration' });
+    proposeDistribution(s, riley, { entityId: dep, date: '2026-12-28', kind: 'waterfall', total: usd(120000), memo: 'Fourth-quarter distribution of operating cash' }); }
 
   // Month-end accrual: December's worksheet for Payson, prepared and submitted by the project manager, waiting for the
   // controller. Nothing is posted until it is approved, so the demo ledger is unchanged.

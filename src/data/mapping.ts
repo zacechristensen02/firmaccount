@@ -59,6 +59,7 @@ export const COLLECTIONS: Collection[] = [
   { key: 'covenantTests', table: 'covenant_tests', frozen: true },
   { key: 'investors', table: 'investors' },
   { key: 'equityCommitments', table: 'equity_commitments' },
+  { key: 'waterfallTerms', table: 'waterfall_terms' },
   { key: 'capitalCalls', table: 'capital_calls', children: [{ field: 'lines', table: 'capital_call_lines', fk: 'call_id', mode: 'replace' }] },
   { key: 'capitalReceipts', table: 'capital_receipts', frozen: true },
   { key: 'distributions', table: 'distributions', children: [{ field: 'lines', table: 'distribution_lines', fk: 'distribution_id', mode: 'replace' }] },

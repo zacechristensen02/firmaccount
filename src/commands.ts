@@ -10,6 +10,7 @@ import { clearSpread, saveSpread, setCommittedEquity, setForecastHoldback, setFu
 import { receiveOnPo } from './domain/purchaseOrders';
 import { approveCam, billMonth, createLease, discardCam, endLease, prepareCam } from './domain/leases';
 import { recordLoanPayment, retireCovenant, saveCovenantTest, setCovenant, setLoanTerms, voidLoanPayment } from './domain/debt';
+import { setWaterfallTerms } from './domain/waterfall';
 import { createCapitalCall, createInvestor, decideDistribution, issueCapitalCall, payDistribution, proposeDistribution, receiveCapital, setCommitment, voidCapitalCall, voidDistribution } from './domain/equity';
 import { importAccounts, importBudget, importOpeningBalances } from './domain/imports';
 import { allocateBillLine, recordStored, reverseAllocation } from './domain/allocations';
@@ -160,6 +161,7 @@ export const COMMANDS: Record<string, Command> = {
   'distribution.propose': { shape: { entityId: 's', date: 's', kind: 's', total: 'i', memo: 's' }, run: (s, a, i) => proposeDistribution(s, a, i as any) },
   'distribution.decide': { shape: { distributionId: 's', approve: 'b', note: 's?' }, run: (s, a, i) => decideDistribution(s, a, i as any) },
   'distribution.pay': { shape: { distributionId: 's', date: 's', bankAccountId: 's' }, run: (s, a, i) => payDistribution(s, a, i as any) },
+  'waterfall.setTerms': { shape: { entityId: 's', active: 'b', prefRateBps: 'i', startDate: 's', catchUpBps: 'i', promoteBps: 'i', sponsorInvestorId: 's', note: 's?' }, run: (s, a, i) => setWaterfallTerms(s, a, i as any) },
   'distribution.void': { shape: { distributionId: 's', date: 's', reason: 's' }, run: (s, a, i) => voidDistribution(s, a, i as any) },
   'po.receive': { shape: { contractId: 's', costCodeId: 's', date: 's', amount: 'i', note: 's?' }, run: (s, a, i) => receiveOnPo(s, a, i as any) },
   'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },

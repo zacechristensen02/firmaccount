@@ -293,10 +293,17 @@ export interface CapitalCall {
 }
 /** Cash received from an investor against a capital call: Dr cash, Cr Contributed Capital. Simulated: no money moves. */
 export interface CapitalReceipt { id: ID; callId: ID; investorId: ID; entityId: ID; date: ISODate; amount: Cents; bankAccountId: ID; reference: string; jeId: ID; recordedBy: ID; simulated: true }
-export interface DistributionLine { investorId: ID; amount: Cents }
+/** `pref` to `byOwnership` are set only on a waterfall distribution and add up to `amount`. */
+export interface DistributionLine { investorId: ID; amount: Cents; /** preferred return */ pref?: Cents; /** return of capital */ capital?: Cents; /** sponsor's share of the catch-up tier */ catchUp?: Cents; /** sponsor's promote on the remainder */ promote?: Cents; /** shared by ownership, in the catch-up tier and the remainder */ byOwnership?: Cents }
+/** How an entity's distributions are divided: preferred return, return of capital, an optional catch-up, then a split with a promote. Entered by a person from the operating agreement; one set per entity. */
+export interface WaterfallTerms {
+  id: ID; entityId: ID; active: boolean; /** simple annual rate on unreturned capital, actual days over 365, not compounded */ prefRateBps: number; /** capital already contributed earns from this date */ startDate: ISODate;
+  /** sponsor's share of the catch-up tier; 0 for no catch-up */ catchUpBps: number; /** sponsor's share after the earlier tiers */ promoteBps: number; sponsorInvestorId: ID; note?: string; updatedBy: ID; updatedAt: string;
+}
 /** Cash paid out to investors by ownership share: Dr Distributions, Cr cash, posted when it is paid. Simulated: no money moves. */
 export interface Distribution {
-  id: ID; entityId: ID; number: number; date: ISODate; kind: 'return_of_capital' | 'profit'; memo: string; total: Cents; lines: DistributionLine[];
+  id: ID; entityId: ID; number: number; date: ISODate; kind: 'return_of_capital' | 'profit' | 'waterfall'; memo: string; total: Cents; lines: DistributionLine[];
+  /** waterfall distributions only: the amount in each tier; they add up to the total */ tierPref?: Cents; tierCapital?: Cents; tierCatchUp?: Cents; tierResidual?: Cents;
   status: 'proposed' | 'approved' | 'paid' | 'rejected' | 'void'; proposedBy: ID; proposedAt: string; approvedBy?: ID; approvedAt?: string; decisionNote?: string;
   paidBy?: ID; paidAt?: string; payDate?: ISODate; bankAccountId?: ID; jeId?: ID; voidedBy?: ID; voidReason?: string; voidJeId?: ID; simulated: true;
 }
@@ -328,7 +335,7 @@ export interface State {
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
-  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

@@ -9,6 +9,7 @@ import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants,
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
 import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
 import { runCommand } from '../src/commands';
+import { prorate, setWaterfallTerms, waterfallAllocation, waterfallPositions, waterfallStale, waterfallTerms } from '../src/domain/waterfall';
 import { loanBalance } from '../src/domain/metrics';
 import { controlChecks } from '../src/domain/metrics';
 import { usd } from '../src/domain/money';
@@ -24,6 +25,7 @@ const U = (id: string) => user(s, id);
 const code = (fn: () => unknown): string => { try { fn(); return 'no error'; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
 const inv = (n: string, st: State = s) => st.investors.find((i) => i.name.startsWith(n))!.id;
 const gl = (e: string, n: string) => accountBalance(s, s.accounts.find((a) => a.entityId === e && a.number === n)!.id);
+const gl2 = (st: State, e: string, n: string) => accountBalance(st, st.accounts.find((a) => a.entityId === e && a.number === n)!.id);
 const call1 = (st: State = s) => st.capitalCalls.find((c) => c.entityId === DEP && c.number === 1)!;
 const dist1 = (st: State = s) => st.distributions.find((d) => d.entityId === DEP && d.number === 1)!;
 const zero = () => { for (const c of controlChecks(s, s.entities.map((e) => e.id))) expect(c.difference, c.label).toBe(0); const tb = trialBalance(s, s.entities.map((e) => e.id)); expect(tb.balanced).toBe(true);
@@ -72,7 +74,10 @@ describe('capital calls', () => {
 });
 
 describe('distributions', () => {
+  // These two cover an entity with no waterfall terms: the seeded vehicle is put back to a plain ownership split.
+  const legacy = () => { s.waterfallTerms = []; const d = dist1(); d.kind = 'profit'; for (const k of ['tierPref', 'tierCapital', 'tierCatchUp', 'tierResidual'] as const) delete d[k]; for (const l of d.lines) for (const k of ['pref', 'capital', 'catchUp', 'promote', 'byOwnership'] as const) delete l[k]; };
   it('is split by ownership, needs an executive who did not propose it, and posts only when paid', () => {
+    legacy();
     const d = dist1(); expect(d).toMatchObject({ status: 'proposed', total: usd(120000) }); expect(d.lines.map((l) => l.amount)).toEqual([usd(60000), usd(36000), usd(24000)]);
     expect(code(() => payDistribution(s, U('U-RILEY'), { distributionId: d.id, date: '2026-12-30', bankAccountId: 'BANK-DEP' }))).toBe('not_approved');
     expect(code(() => decideDistribution(s, U('U-RILEY'), { distributionId: d.id, approve: true }))).toBe('forbidden_role');
@@ -86,6 +91,7 @@ describe('distributions', () => {
     expect(incomeStatement(s, [DEP], undefined, undefined).netIncome).toBe(incomeStatement(base, [DEP], undefined, undefined).netIncome);          // a distribution is not an expense
   });
   it('is refused when the bank account does not hold the cash, when ownership is not 100%, and for a return of more capital than was put in', () => {
+    legacy();
     const r = U('U-RILEY'), j = U('U-JORDAN'), big = proposeDistribution(s, r, { entityId: DEP, date: '2026-12-30', kind: 'profit', total: unrestrictedCash(s, DEP) + 1, memo: 'Too much' });
     decideDistribution(s, j, { distributionId: big.id, approve: true }); expect(code(() => payDistribution(s, r, { distributionId: big.id, date: '2026-12-30', bankAccountId: 'BANK-DEP' }))).toBe('insufficient_cash');
     expect(code(() => payDistribution(s, r, { distributionId: big.id, date: '2026-12-30', bankAccountId: 'BANK-DEV' }))).toBe('commingling');
@@ -276,6 +282,73 @@ describe('CAM and NNN reconciliation', () => {
   });
 });
 
+describe('waterfall and preferred return', () => {
+  const r = () => U('U-RILEY'), j = () => U('U-JORDAN'), terms = (over: Record<string, unknown> = {}) => ({ entityId: DEP, active: true, prefRateBps: 800, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: inv('Sponsor'), ...over });
+  const sumOf = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+  it('splits exactly, and accrues a simple preferred return on unreturned capital by the day', () => {
+    expect(prorate(100, [1, 1, 1])).toEqual([34, 33, 33]); expect(prorate(usd(120000), [10129315, 6077589, 4051726])).toEqual([usd(60000), usd(36000), usd(24000)]); expect(prorate(5, [0, 0])).toEqual([0, 0]);
+    const p = waterfallPositions(s, DEP, '2026-12-28');                                    // 180 days from 1 July at 8%
+    expect(p.rows.map((x) => [x.investor.name.split(' ')[0], x.contributed, x.prefAccrued])).toEqual([['Aspen', usd(2567500), usd(101293.15)], ['Harmon', usd(1540500), usd(60775.89)], ['Sponsor', usd(1027000), usd(40517.26)]]);
+    expect(p).toMatchObject({ contributed: usd(5135000), unreturned: usd(5135000), prefAccrued: usd(202586.3), prefPaid: 0, prefUnpaid: usd(202586.3) });
+    expect(p.rows[0].periods).toEqual([{ fromDate: '2026-07-01', toDate: '2026-12-28', days: 180, balance: usd(2567500), accrued: usd(101293.15) }]);
+    expect(waterfallPositions(s, DEP, '2026-06-30').prefAccrued).toBe(0);
+    const d = dist1(); expect(d).toMatchObject({ kind: 'waterfall', tierPref: usd(120000), tierCapital: 0, tierCatchUp: 0, tierResidual: 0 }); expect(d.lines.map((l) => [l.amount, l.pref])).toEqual([[usd(60000), usd(60000)], [usd(36000), usd(36000)], [usd(24000), usd(24000)]]);
+    expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+  it('divides an amount through preferred return, capital, and the promote', () => {
+    const a = waterfallAllocation(s, DEP, '2026-12-28', usd(6000000)), sp = a.lines.find((l) => l.investorId === inv('Sponsor'))!;
+    expect(a).toMatchObject({ tierPref: usd(202586.3), tierCapital: usd(5135000), tierCatchUp: 0, tierResidual: usd(662413.7) });
+    expect(sumOf(a.lines.map((l) => l.amount))).toBe(usd(6000000)); expect(sumOf(a.lines.map((l) => l.pref))).toBe(a.tierPref); expect(sumOf(a.lines.map((l) => l.capital))).toBe(a.tierCapital);
+    expect(sp.promote).toBe(usd(132482.74)); expect(sumOf(a.lines.map((l) => l.byOwnership))).toBe(usd(662413.7) - usd(132482.74)); expect(a.lines.map((l) => l.capital)).toEqual([usd(2567500), usd(1540500), usd(1027000)]);
+    expect(a.lines[0].byOwnership).toBe(usd(264965.48));                                   // half of the 80% shared by ownership
+    const small = waterfallAllocation(s, DEP, '2026-12-28', usd(300000)); expect(small).toMatchObject({ tierPref: usd(202586.3), tierCapital: usd(97413.7), tierResidual: 0 });
+    expect(JSON.stringify(s.distributions)).toBe(JSON.stringify(base.distributions));        // a read
+  });
+  it('gives the sponsor a catch-up to its promote share of profit when the terms have one', () => {
+    voidDistribution(s, r(), { distributionId: dist1().id, date: '2026-12-28', reason: 'Terms being corrected' });
+    expect(code(() => setWaterfallTerms(s, r(), terms({ catchUpBps: 1500 })))).toBe('bad_catch_up');
+    setWaterfallTerms(s, r(), terms({ catchUpBps: 10000 }));
+    const a = waterfallAllocation(s, DEP, '2026-12-28', usd(6000000)), sp = a.lines.find((l) => l.investorId === inv('Sponsor'))!;
+    expect(a.tierCatchUp).toBe(usd(50646.57)); expect(sp.catchUp).toBe(usd(50646.57)); expect(Math.round((sp.catchUp / (a.tierPref + a.tierCatchUp)) * 10000)).toBe(2000);   // 20% of profit so far
+    expect(a.tierResidual).toBe(usd(6000000) - a.tierPref - a.tierCapital - a.tierCatchUp); expect(sp.promote).toBe(usd(122353.43)); expect(sumOf(a.lines.map((l) => l.amount))).toBe(usd(6000000));
+    setWaterfallTerms(s, r(), terms({ catchUpBps: 5000 })); const half = waterfallAllocation(s, DEP, '2026-12-28', usd(6000000)), sh = half.lines.find((l) => l.investorId === inv('Sponsor'))!;
+    expect(half.tierCatchUp).toBe(Math.floor((2000 * usd(202586.3)) / 3000)); expect(Math.abs(sh.catchUp * 10000 - 2000 * (half.tierPref + half.tierCatchUp))).toBeLessThan(20000);
+  });
+  it('pays in order: the next distribution starts from what the last one paid, and capital returned stops earning', () => {
+    const d = dist1(); decideDistribution(s, j(), { distributionId: d.id, approve: true });
+    expect(code(() => payDistribution(s, r(), { distributionId: d.id, date: '2026-12-27', bankAccountId: 'BANK-DEP' }))).toBe('bad_date');
+    payDistribution(s, r(), { distributionId: d.id, date: '2026-12-30', bankAccountId: 'BANK-DEP' });
+    const p = waterfallPositions(s, DEP, '2026-12-31'); expect(p.prefAccrued).toBe(usd(205962.74)); expect(p).toMatchObject({ prefPaid: usd(120000), prefUnpaid: usd(85962.74), waterfallPref: usd(120000) });
+    expect(code(() => proposeDistribution(s, r(), { entityId: DEP, date: '2026-12-29', kind: 'waterfall', total: usd(1000), memo: 'x' }))).toBe('out_of_order');
+    const n = proposeDistribution(s, r(), { entityId: DEP, date: '2026-12-31', kind: 'waterfall', total: usd(150000), memo: 'Year-end distribution' });
+    expect(n).toMatchObject({ number: 2, kind: 'waterfall', tierPref: usd(85962.74), tierCapital: usd(64037.26), tierResidual: 0 });
+    expect(code(() => proposeDistribution(s, r(), { entityId: DEP, date: '2026-12-31', kind: 'waterfall', total: usd(1000), memo: 'x' }))).toBe('distribution_open');
+    expect(code(() => voidDistribution(s, r(), { distributionId: d.id, date: '2026-12-31', reason: 'x' }))).toBe('not_latest');
+    decideDistribution(s, j(), { distributionId: n.id, approve: true }); payDistribution(s, r(), { distributionId: n.id, date: '2026-12-31', bankAccountId: 'BANK-DEP' });
+    const q = waterfallPositions(s, DEP, '2027-01-31'), aspen = q.rows[0];
+    expect(q).toMatchObject({ unreturned: usd(5135000) - usd(64037.26), prefPaid: usd(205962.74) }); expect(aspen.periods.length).toBe(2); expect(aspen.periods[1]).toMatchObject({ fromDate: '2026-12-31', toDate: '2027-01-31', days: 31, balance: aspen.unreturned });
+    expect(q.prefUnpaid).toBe(q.prefAccrued - q.prefPaid); expect(q.prefUnpaid).toBeLessThan(Math.round((usd(5135000) * 31 * 800) / 3650000));       // less than a month on the full capital
+    expect(capitalAccounts(s, DEP).reduce((a, x) => a + x.distributions, 0)).toBe(usd(270000)); expect(gl(DEP, '3100')).toBe(gl2(base, DEP, '3100') - usd(270000)); zero();
+    voidDistribution(s, r(), { distributionId: n.id, date: '2026-12-31', reason: 'Paid in error' }); expect(waterfallPositions(s, DEP, '2027-01-31').unreturned).toBe(usd(5135000)); zero();
+  });
+  it('keeps the rules: who may set terms, when they are fixed, and a division that no longer matches the records', () => {
+    expect(code(() => setWaterfallTerms(s, U('U-AVERY'), terms()))).toBe('forbidden_role'); expect(code(() => setWaterfallTerms(s, r(), terms({ prefRateBps: 900 })))).toBe('terms_in_use');
+    expect(code(() => proposeDistribution(s, r(), { entityId: DEP, date: '2026-12-30', kind: 'profit', total: usd(1000), memo: 'x' }))).toBe('use_waterfall');
+    expect(code(() => proposeDistribution(s, r(), { entityId: 'E-HOLD', date: '2026-12-30', kind: 'waterfall', total: usd(1000), memo: 'x' }))).toBe('no_waterfall');
+    expect(code(() => setWaterfallTerms(s, r(), terms({ entityId: 'E-HOLD' })))).toBe('not_an_investor');
+    expect(waterfallStale(s, dist1())).toBe(false);
+    receiveCapital(s, U('U-AVERY'), { callId: call1().id, investorId: inv('Aspen'), amount: usd(250000), date: '2026-12-20', bankAccountId: 'BANK-DEP', reference: 'wire' });       // capital dated before the distribution
+    expect(waterfallStale(s, dist1())).toBe(true); expect(code(() => decideDistribution(s, j(), { distributionId: dist1().id, approve: true }))).toBe('stale_distribution');
+    decideDistribution(s, j(), { distributionId: dist1().id, approve: false, note: 'Divide again' });
+    setWaterfallTerms(s, r(), terms({ active: false })); expect(waterfallTerms(s, DEP)).toBeUndefined();
+    expect(proposeDistribution(s, r(), { entityId: DEP, date: '2026-12-30', kind: 'profit', total: usd(1000), memo: 'By ownership' }).lines.map((l) => l.amount)).toEqual([usd(500), usd(300), usd(200)]);
+  });
+  it('runs as commands', () => {
+    expect(code(() => runCommand(s, r(), 'waterfall.setTerms', { ...terms(), bogus: 1 }))).toBe('bad_input'); expect(code(() => runCommand(s, r(), 'waterfall.setTerms', terms()))).toBe('terms_in_use');
+    expect(code(() => runCommand(s, r(), 'distribution.propose', { entityId: DEP, date: '2026-12-30', kind: 'waterfall', total: usd(1000), memo: 'x' }))).toBe('distribution_open');
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -287,7 +360,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -345,5 +418,25 @@ describe('investor equity through the server and database', () => {
     await expect(pg.query(`update distribution_lines set amount = amount + 1 where org_id = $1 and distribution_id = $2`, [ORG, d.id])).rejects.toThrow(/cannot be changed/);
     await expect(pg.query(`update equity_commitments set ownership_bps = 9000 where org_id = $1 and investor_id = $2`, [ORG, inv('Aspen', st)])).rejects.toThrow(/more than 100/);
     await expect(pg.query(`update capital_calls set issued_by = created_by where org_id = $1 and id = $2`, [ORG, c.id])).rejects.toThrow();
+  });
+  it('a waterfall distribution is divided, stored with its tiers, and guarded by the database', async () => {
+    let st = await readState(db, ORG); const sponsor = inv('Sponsor', st);
+    expect(st.waterfallTerms[0]).toMatchObject({ entityId: DEP, active: true, prefRateBps: 800, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: sponsor });
+    expect(dist1(st)).toMatchObject({ kind: 'waterfall', tierPref: usd(120000), tierCapital: 0, tierCatchUp: 0, tierResidual: 0 }); expect(dist1(st).lines[0]).toMatchObject({ amount: usd(60000), pref: usd(60000), capital: 0, catchUp: 0, promote: 0, byOwnership: 0 });
+    expect((await run('riley', 'waterfall.setTerms', { entityId: DEP, active: true, prefRateBps: 900, startDate: '2026-07-01', catchUpBps: 0, promoteBps: 2000, sponsorInvestorId: sponsor })).ok).toBe(false);       // in use
+    expect((await run('riley', 'distribution.propose', { entityId: DEP, date: '2026-12-31', kind: 'profit', total: usd(1000), memo: 'x' })).ok).toBe(false);
+    expect((await run('riley', 'distribution.propose', { entityId: DEP, date: '2026-12-31', kind: 'waterfall', total: usd(200000), memo: 'Year-end distribution' })).ok).toBe(true);
+    expect((await run('riley', 'distribution.propose', { entityId: DEP, date: '2026-12-31', kind: 'waterfall', total: usd(1000), memo: 'x' })).ok).toBe(false);         // one open at a time
+    st = await readState(db, ORG); const d = st.distributions.find((x) => x.entityId === DEP && x.number === 2)!, pos = waterfallPositions(st, DEP, '2026-12-31');
+    expect(d.tierPref).toBe(pos.prefUnpaid); expect(d.tierPref! + d.tierCapital!).toBe(usd(200000)); expect(d.tierCapital).toBeGreaterThan(0); expect(waterfallStale(st, d)).toBe(false);
+    expect(d.lines.reduce((a, l) => a + l.pref! + l.capital! + l.catchUp! + l.promote! + l.byOwnership!, 0)).toBe(usd(200000));
+    await expect(pg.query(`update distributions set tier_pref = tier_pref - 1, tier_capital = tier_capital + 1 where org_id = $1 and id = $2`, [ORG, d.id])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`update waterfall_terms set pref_rate_bps = 900 where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`delete from waterfall_terms where org_id = $1`, [ORG])).rejects.toThrow(/cannot be deleted/);
+    await expect(pg.query(`update distribution_lines set pref = pref + 1 where org_id = $1 and distribution_id = $2`, [ORG, d.id])).rejects.toThrow();
+    expect((await run('jordan', 'distribution.decide', { distributionId: d.id, approve: true })).ok).toBe(true);
+    expect((await run('riley', 'distribution.pay', { distributionId: d.id, date: '2026-12-31', bankAccountId: 'BANK-DEP' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(waterfallPositions(st, DEP, '2026-12-31')).toMatchObject({ prefUnpaid: 0, unreturned: usd(5635000) - d.tierCapital! });
+    for (const t of equityTieOut(st, st.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0);
   });
 });

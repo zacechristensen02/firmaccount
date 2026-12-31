@@ -5,6 +5,7 @@
 import { assertAccess, assertRole, audit, fail, must, nextId } from './core';
 import { accountBalance, incomeStatement, postEntry } from './ledger';
 import { allocate, fmt, type Cents } from './money';
+import { waterfallAllocation, waterfallStale, waterfallTerms } from './waterfall';
 import type { CapitalCall, CapitalReceipt, Distribution, EquityCommitment, ID, ISODate, Investor, State, User } from './types';
 
 export const CAPITAL_ACCOUNT = '3000', DISTRIBUTIONS_ACCOUNT = '3100';
@@ -133,13 +134,18 @@ export function receiveCapital(s: State, actor: User, input: ReceiveCallInput): 
 export interface DistributionInput { entityId: ID; date: ISODate; kind: Distribution['kind']; total: Cents; memo: string }
 /** Cash in the entity's unrestricted bank accounts, from the ledger. */
 export const unrestrictedCash = (s: State, entityId: ID): Cents => s.bankAccounts.filter((b) => b.entityId === entityId && !b.restricted).reduce((a, b) => a + accountBalance(s, b.accountId), 0);
-/** Propose a distribution, split by ownership share. Posts nothing and pays nothing. */
+export const KIND_LABEL: Record<Distribution['kind'], string> = { profit: 'profit', return_of_capital: 'return of capital', waterfall: 'waterfall' };
+/** Propose a distribution: split by ownership share, or tier by tier when the entity has waterfall terms. Posts nothing and pays nothing. */
 export function proposeDistribution(s: State, actor: User, input: DistributionInput): Distribution {
   must(s.entities.find((e) => e.id === input.entityId), 'Entity'); assertAccess(actor, input.entityId); assertRole(actor, 'propose distributions', 'controller', 'executive');
   if (!isDate(input.date)) fail('bad_date', `Invalid date "${input.date}"`);
-  if (input.kind !== 'profit' && input.kind !== 'return_of_capital') fail('bad_input', 'A distribution is of profit or a return of capital');
+  const terms = waterfallTerms(s, input.entityId);
+  if (terms && input.kind !== 'waterfall') fail('use_waterfall', 'This entity has waterfall terms, so its distributions are divided by the waterfall');
+  if (!terms && input.kind === 'waterfall') fail('no_waterfall', 'This entity has no waterfall terms; a distribution is of profit or a return of capital');
+  if (!terms && input.kind !== 'profit' && input.kind !== 'return_of_capital') fail('bad_input', 'A distribution is of profit or a return of capital');
   if (!Number.isSafeInteger(input.total) || input.total <= 0) fail('bad_amount', 'The distribution must be for more than zero');
   if (!input.memo?.trim()) fail('memo_required', 'Say what the distribution is for');
+  if (terms) return proposeByWaterfall(s, actor, input);
   const st = entityStakes(s, input.entityId), owners = st.rows.filter((r) => r.commitment.ownershipBps > 0);
   if (st.ownershipBps !== 10000) fail('ownership_incomplete', `Recorded ownership in this entity adds up to ${st.ownershipBps / 100}%, not 100%. A distribution is split by ownership, so every owner has to be on record first.`);
   const parts = allocate(input.total, owners.map((r) => r.commitment.ownershipBps));
@@ -147,16 +153,31 @@ export function proposeDistribution(s: State, actor: User, input: DistributionIn
     lines: owners.map((r, i) => ({ investorId: r.investor.id, amount: parts[i] })), status: 'proposed', proposedBy: actor.id, proposedAt: new Date().toISOString(), simulated: true };
   if (input.kind === 'return_of_capital') for (const l of d.lines) { const r = owners.find((x) => x.investor.id === l.investorId)!, left = r.contributed - returnedCapital(s, input.entityId, l.investorId);
     if (l.amount > left) fail('over_capital', `${r.investor.name} has ${fmt(left)} of contributed capital not yet returned; ${fmt(l.amount)} is more than that. Use a distribution of profit for the excess.`); }
-  s.distributions.push(d); audit(s, actor.id, 'distribution.propose', `Distribution #${d.number} of ${fmt(d.total)} (${d.kind === 'profit' ? 'profit' : 'return of capital'}): ${d.memo}`, { entityId: d.entityId, ref: d.id });
+  s.distributions.push(d); audit(s, actor.id, 'distribution.propose', `Distribution #${d.number} of ${fmt(d.total)} (${KIND_LABEL[d.kind]}): ${d.memo}`, { entityId: d.entityId, ref: d.id });
   return d;
 }
-export const returnedCapital = (s: State, entityId: ID, investorId: ID): Cents => s.distributions.filter((d) => d.entityId === entityId && d.kind === 'return_of_capital' && (d.status === 'paid' || d.status === 'approved' || d.status === 'proposed')).reduce((a, d) => a + (d.lines.find((l) => l.investorId === investorId)?.amount ?? 0), 0);
+/** Each waterfall distribution is divided from the ones paid before it, so one is open at a time and they go in date order. */
+function proposeByWaterfall(s: State, actor: User, input: DistributionInput): Distribution {
+  const mine = s.distributions.filter((x) => x.entityId === input.entityId), open = mine.find((x) => x.status === 'proposed' || x.status === 'approved');
+  if (open) fail('distribution_open', `Distribution #${open.number} is ${open.status === 'proposed' ? 'awaiting approval' : 'approved and not paid'}. A waterfall distribution is divided from the ones before it, so that one has to be paid, rejected or withdrawn first.`);
+  const last = mine.filter((x) => x.status === 'paid').map((x) => x.payDate!).sort().pop();
+  if (last && input.date < last) fail('out_of_order', `A distribution was paid on ${last}; this one cannot be dated before it`);
+  const a = waterfallAllocation(s, input.entityId, input.date, input.total);
+  const d: Distribution = { id: nextId(s, 'DST'), entityId: input.entityId, number: mine.length + 1, date: input.date, kind: 'waterfall', memo: input.memo.trim(), total: input.total, tierPref: a.tierPref, tierCapital: a.tierCapital, tierCatchUp: a.tierCatchUp, tierResidual: a.tierResidual,
+    lines: a.lines.map((l) => ({ ...l })), status: 'proposed', proposedBy: actor.id, proposedAt: new Date().toISOString(), simulated: true };
+  s.distributions.push(d);
+  audit(s, actor.id, 'distribution.propose', `Distribution #${d.number} of ${fmt(d.total)} by waterfall (preferred return ${fmt(a.tierPref)}, capital ${fmt(a.tierCapital)}, catch-up ${fmt(a.tierCatchUp)}, remainder ${fmt(a.tierResidual)}): ${d.memo}`, { entityId: d.entityId, ref: d.id });
+  return d;
+}
+const assertFresh = (s: State, d: Distribution) => { if (waterfallStale(s, d)) fail('stale_distribution', `Capital, distributions or the waterfall terms changed after distribution #${d.number} was divided. Withdraw it and propose it again.`); };
+export const returnedCapital = (s: State, entityId: ID, investorId: ID): Cents => s.distributions.filter((d) => d.entityId === entityId && (d.status === 'paid' || d.status === 'approved' || d.status === 'proposed')).reduce((a, d) => { const l = d.lines.find((x) => x.investorId === investorId); return a + (!l ? 0 : d.kind === 'return_of_capital' ? l.amount : l.capital ?? 0); }, 0);
 const dist = (s: State, id: ID): Distribution => must(s.distributions.find((d) => d.id === id), 'Distribution');
 export function decideDistribution(s: State, actor: User, input: { distributionId: ID; approve: boolean; note?: string }): Distribution {
   const d = dist(s, input.distributionId); assertAccess(actor, d.entityId); assertRole(actor, 'approve distributions', 'executive');
   if (d.status !== 'proposed') fail('not_proposed', `This distribution is ${d.status}`);
   if (d.proposedBy === actor.id) fail('self_approval', 'The person who proposed a distribution cannot decide it');
   if (!input.approve && !input.note?.trim()) fail('reason_required', 'Say why the distribution is being rejected');
+  if (input.approve && d.kind === 'waterfall') assertFresh(s, d);
   d.status = input.approve ? 'approved' : 'rejected'; d.approvedBy = actor.id; d.approvedAt = new Date().toISOString(); d.decisionNote = input.note?.trim() || undefined;
   audit(s, actor.id, input.approve ? 'distribution.approve' : 'distribution.reject', `Distribution #${d.number} of ${fmt(d.total)} ${d.status}${d.decisionNote ? `: ${d.decisionNote}` : ''}`, { entityId: d.entityId, ref: d.id });
   return d;
@@ -166,13 +187,14 @@ export function payDistribution(s: State, actor: User, input: { distributionId: 
   const d = dist(s, input.distributionId); assertAccess(actor, d.entityId); assertRole(actor, 'record distributions paid', 'controller');
   if (d.status !== 'approved') fail('not_approved', d.status === 'proposed' ? 'This distribution has not been approved yet' : `This distribution is ${d.status}`);
   if (!isDate(input.date)) fail('bad_date', `Invalid date "${input.date}"`);
+  if (d.kind === 'waterfall') { if (input.date < d.date) fail('bad_date', `This distribution was divided as of ${d.date}; it cannot be paid before that`); assertFresh(s, d); }
   const bank = must(s.bankAccounts.find((b) => b.id === input.bankAccountId), 'Bank account');
   if (bank.entityId !== d.entityId) fail('commingling', 'A distribution is paid from a bank account of the entity making it');
   if (bank.restricted) fail('restricted_cash', 'Distributions are not paid from a restricted account');
   const balance = accountBalance(s, bank.accountId, input.date);
   if (balance < d.total) fail('insufficient_cash', `${bank.name} holds ${fmt(balance)} on ${input.date}; the distribution is ${fmt(d.total)}`);
   const cash = must(s.accounts.find((a) => a.id === bank.accountId), 'Cash account');
-  const je = postEntry(s, actor, { entityId: d.entityId, date: input.date, memo: `Distribution #${d.number} (${d.kind === 'profit' ? 'profit' : 'return of capital'}): ${d.memo}`, source: { type: 'distribution', id: d.id },
+  const je = postEntry(s, actor, { entityId: d.entityId, date: input.date, memo: `Distribution #${d.number} (${KIND_LABEL[d.kind]}): ${d.memo}`, source: { type: 'distribution', id: d.id },
     lines: [...d.lines.map((l) => ({ accountNumber: DISTRIBUTIONS_ACCOUNT, debit: l.amount, memo: investor(s, l.investorId).name })), { accountNumber: cash.number, credit: d.total, memo: `Distribution #${d.number}` }] });
   d.status = 'paid'; d.paidBy = actor.id; d.paidAt = new Date().toISOString(); d.payDate = input.date; d.bankAccountId = bank.id; d.jeId = je.id;
   audit(s, actor.id, 'distribution.pay', `Distribution #${d.number} of ${fmt(d.total)} recorded as paid (${je.id}); simulated, no money moved`, { entityId: d.entityId, ref: d.id });
@@ -183,6 +205,8 @@ export function voidDistribution(s: State, actor: User, input: { distributionId:
   const d = dist(s, input.distributionId); assertAccess(actor, d.entityId); assertRole(actor, 'void distributions', 'controller');
   if (d.status === 'void' || d.status === 'rejected') fail('not_open', `This distribution is ${d.status}`);
   if (!input.reason?.trim()) fail('reason_required', 'Say why the distribution is being voided');
+  if (d.status === 'paid' && waterfallTerms(s, d.entityId)) { const after = s.distributions.find((x) => x.entityId === d.entityId && x.id !== d.id && x.kind === 'waterfall' && (x.status === 'paid' || x.status === 'approved' || x.status === 'proposed') && x.date >= d.payDate!);
+    if (after) fail('not_latest', `Distribution #${after.number} was divided after this one was paid. Void or withdraw that one first.`); }
   if (d.status === 'paid') {
     if (!isDate(input.date)) fail('bad_date', `Invalid date "${input.date}"`);
     const je = must(s.journal.find((j) => j.id === d.jeId), 'Entry');
@@ -203,7 +227,7 @@ export function capitalAccounts(s: State, entityId: ID, asOf?: ISODate): Capital
   return st.map((c) => {
     const contributions = contributedByCalls(s, entityId, c.investorId, asOf), distributions = distributedTo(s, entityId, c.investorId, asOf), shareOfIncome = Math.round((income * c.ownershipBps) / 10000);
     const activity = [...s.capitalReceipts.filter((r) => r.entityId === entityId && r.investorId === c.investorId && (!asOf || r.date <= asOf)).map((r) => ({ date: r.date, label: `Contribution, call #${s.capitalCalls.find((x) => x.id === r.callId)?.number}`, amount: r.amount, jeId: r.jeId })),
-      ...s.distributions.filter((d) => d.entityId === entityId && d.status === 'paid' && (!asOf || d.payDate! <= asOf)).map((d) => ({ date: d.payDate!, label: `Distribution #${d.number} (${d.kind === 'profit' ? 'profit' : 'return of capital'})`, amount: -(d.lines.find((l) => l.investorId === c.investorId)?.amount ?? 0), jeId: d.jeId }))].filter((a) => a.amount !== 0).sort((a, b) => a.date.localeCompare(b.date));
+      ...s.distributions.filter((d) => d.entityId === entityId && d.status === 'paid' && (!asOf || d.payDate! <= asOf)).map((d) => ({ date: d.payDate!, label: `Distribution #${d.number} (${KIND_LABEL[d.kind]})`, amount: -(d.lines.find((l) => l.investorId === c.investorId)?.amount ?? 0), jeId: d.jeId }))].filter((a) => a.amount !== 0).sort((a, b) => a.date.localeCompare(b.date));
     return { investor: investor(s, c.investorId), commitment: c, opening: c.openingContributed, contributions, distributions, shareOfIncome, ending: c.openingContributed + contributions - distributions + shareOfIncome, unfunded: c.committed - c.openingContributed - contributedByCalls(s, entityId, c.investorId), activity };
   }).sort((a, b) => b.commitment.ownershipBps - a.commitment.ownershipBps || a.investor.name.localeCompare(b.investor.name));
 }
