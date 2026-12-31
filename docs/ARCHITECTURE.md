@@ -165,7 +165,10 @@ the database layer saves changes by comparing records and has no delete path.
 carry month-end accruals so that work accrued on contract lines reduces remaining commitments instead of inflating the
 forecast. `fundingForecast` reads `Project.paymentLagMonths` and `Loan.forecastHoldback` (saved projection inputs) and an
 unsaved `rateShiftBps` option. `domain/purchaseOrders.ts` holds append-only `poReceipts`; `poBillCheck` is called by
-`approveBill`, which refuses a bill for more than has been received on a purchase order line.
+`approveBill`, which refuses a bill for more than has been received on a purchase order line. `domain/allocations.ts` posts
+a pair of intercompany entries (source `bill_allocation`) to move part of a posted, non-project bill line to another entity,
+and keeps append-only `storedEntries` that `lenderApplication` reads for its stored-materials column. `domain/cashBasis.ts`
+is a pure function that derives a cash-basis income statement from payments, receipts and entries that moved cash.
 
 ## Month-end accruals (`domain/accruals.ts`)
 
@@ -225,7 +228,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-58 tables in fourteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+60 tables in fifteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

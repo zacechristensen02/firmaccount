@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { complianceIssues, creditUnapplied, openBalance, ruleMode } from '../../domain/ap';
 import { clearedItem, complianceReport, creditApprovalBlocker, creditPendingRoles } from '../../domain/apCorrections';
+import { allocatedOut, storedForDraw } from '../../domain/allocations';
 import { lenderApplication, vendor1099Totals, type LenderApplication } from '../../domain/lenderForm';
 import { fmt, toCents } from '../../domain/money';
-import type { ComplianceMode, ID, Payment, VendorCredit } from '../../domain/types';
+import type { Bill, ComplianceMode, ID, Payment, VendorCredit } from '../../domain/types';
 import { Badge, Card, CopyCsv, Field, Modal, PageHead, Status, Table, toCsv } from '../components';
 import { useCtx } from '../ctx';
 import { JeView } from './ledger';
@@ -224,6 +225,55 @@ function FormSheet({ f }: { f: LenderApplication }) {
     </tbody><tfoot><tr><td /><td>Total</td><td className="num">{fmt(f.totals.scheduled)}</td><td className="num">{fmt(f.totals.previous)}</td><td className="num">{fmt(f.totals.current)}</td><td className="num">{fmt(0)}</td><td className="num">{fmt(f.totals.completed)}</td><td className="num">{pctText(f.totals.pct)}</td><td className="num">{fmt(f.totals.balance)}</td><td className="num">{fmt(f.totals.retainage)}</td></tr></tfoot></table></div>
   </>);
 }
+// Move part of a posted bill's cost to another entity, and see or reverse what has been moved.
+export function AllocationPanel({ bill }: { bill: Bill }) {
+  const { s, me, run, asOf } = useCtx();
+  const lines = bill.lines.filter((l) => !l.projectId && !l.contractId), mine = s.billAllocations.filter((a) => a.billId === bill.id);
+  const [f, setF] = useState({ lineId: lines[0]?.id ?? '', toEntityId: '', amount: '', memo: '' }); const [why, setWhy] = useState('');
+  if (!bill.jeId || bill.kind === 'retainage_release' || (lines.length === 0 && mine.length === 0)) return null;
+  const can = me.roles.includes('admin') || me.roles.includes('controller'), ent = (id: ID) => s.entities.find((e) => e.id === id)?.name ?? id;
+  const line = lines.find((l) => l.id === f.lineId) ?? lines[0], left = line ? line.amount - allocatedOut(s, line.id) : 0; let amt: number | null = null; try { amt = f.amount.trim() ? toCents(f.amount) : null; } catch { amt = null; }
+  const others = s.entities.filter((e) => e.id !== bill.entityId && (me.entityIds === 'all' || me.entityIds.includes(e.id)));
+  return (
+    <div style={{ marginTop: 10 }}>
+      <h3>Cost belonging to another entity</h3>
+      {mine.length > 0 && <div className="table-wrap"><table><thead><tr><th>To</th><th className="num">Amount</th><th>Date</th><th>Why</th><th>Entries</th><th /></tr></thead><tbody>
+        {mine.map((a) => <tr key={a.id}><td>{ent(a.toEntityId)} <span className="muted small">{a.toAccountNumber}</span></td><td className="num">{fmt(a.amount)}</td><td>{a.date}</td><td className="small">{a.memo}{a.status === 'reversed' && <div className="muted">Reversed {a.reverseDate}: {a.reverseReason}</div>}</td>
+          <td className="small mono">{a.jeFromId} {a.jeToId}{a.revFromId && <> {a.revFromId} {a.revToId}</>}</td>
+          <td>{a.status === 'posted' ? <div className="row"><input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Reason to reverse" style={{ width: 150 }} aria-label="Reason to reverse" /><button className="btn sm" disabled={!can || !why.trim()} title={can ? '' : 'Controller'} onClick={() => run('bill.reverseAllocation', { allocationId: a.id, date: asOf, reason: why }, 'Allocation reversed with reversing entries').then((r) => { if (r !== undefined) setWhy(''); })}>Reverse</button></div> : <Badge>reversed</Badge>}</td></tr>)}
+      </tbody></table></div>}
+      {lines.length > 0 && <div className="form-grid">
+        <Field label="Line"><select value={line?.id} onChange={(e) => setF({ ...f, lineId: e.target.value })} aria-label="Bill line">{lines.map((l) => <option key={l.id} value={l.id}>{l.accountNumber} {l.description} — {fmt(l.amount - allocatedOut(s, l.id))} left</option>)}</select></Field>
+        <Field label="Belongs to"><select value={f.toEntityId} onChange={(e) => setF({ ...f, toEntityId: e.target.value })} aria-label="Other entity"><option value="">Choose an entity</option>{others.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
+        <Field label={`Amount (up to ${fmt(left)})`}><input value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="0.00" inputMode="decimal" aria-label="Amount to allocate" /></Field>
+        <Field label="Why"><input value={f.memo} onChange={(e) => setF({ ...f, memo: e.target.value })} placeholder="Share of the premium for that property" aria-label="Allocation reason" /></Field>
+        <div className="field"><span>&nbsp;</span><button className="btn" disabled={!can || !line || !f.toEntityId || amt === null || amt <= 0 || amt > left || !f.memo.trim()} title={can ? '' : 'Controller'}
+          onClick={() => run('bill.allocate', { billId: bill.id, lineId: line!.id, toEntityId: f.toEntityId, amount: amt!, date: asOf, memo: f.memo }, 'Allocated: entries posted in both entities').then((r) => { if (r !== undefined) setF({ ...f, amount: '', memo: '' }); })}>Allocate</button></div>
+      </div>}
+      <p className="muted small" style={{ margin: '4px 0 0' }}>Posts two entries dated {asOf}: this entity records a receivable from the other entity in place of the cost, and the other entity records the cost and a payable back. The vendor is still paid by this entity. Lines charged to a project or contract cannot be moved. Needs the controller role and access to both entities. An allocation is never edited; reverse it and make a new one.</p>
+    </div>
+  );
+}
+
+// Materials on this draw's invoices that are stored and not yet installed.
+function StoredPanel({ drawId }: { drawId: ID }) {
+  const { s, me, run, asOf } = useCtx(); const rows = storedForDraw(s, drawId);
+  const [f, setF] = useState<Record<string, { amount: string; location: string }>>({});
+  const can = me.roles.includes('admin') || ['pm', 'accounting', 'controller'].some((r) => me.roles.includes(r as never));
+  return (
+    <details className="card" style={{ padding: '8px 12px' }} open={rows.some((r) => r.stored > 0)}>
+      <summary><strong>Stored materials</strong> <span className="muted small">{fmt(rows.reduce((a, r) => a + r.stored, 0))} stored and not yet installed on this draw's invoices and earlier ones</span></summary>
+      <div className="table-wrap"><table><thead><tr><th>Invoice</th><th>Cost code</th><th className="num">Line amount</th><th className="num">Stored</th><th>Where</th><th>Record (negative = now installed)</th></tr></thead><tbody>
+        {rows.map((r) => { const v = f[r.line.id] ?? { amount: '', location: r.location ?? '' }; let amt: number | null = null; try { amt = v.amount.trim() ? toCents(v.amount) : null; } catch { amt = null; }
+          return <tr key={r.line.id}><td className="small">{r.bill.invoiceNumber}<div className="muted">{r.vendor}</div></td><td>{r.costCode}</td><td className="num">{fmt(r.line.amount)}</td><td className="num">{r.stored ? <strong>{fmt(r.stored)}</strong> : ''}</td><td className="small">{r.stored ? r.location : ''}</td>
+            <td><div className="row"><input className="num" style={{ width: 110 }} value={v.amount} onChange={(e) => setF({ ...f, [r.line.id]: { ...v, amount: e.target.value } })} placeholder="0.00" inputMode="decimal" aria-label={`Stored amount ${r.bill.invoiceNumber} ${r.costCode}`} />
+              <input style={{ width: 170 }} value={v.location} onChange={(e) => setF({ ...f, [r.line.id]: { ...v, location: e.target.value } })} placeholder="Where stored" aria-label="Storage location" />
+              <button className="btn sm" disabled={!can || amt === null || amt === 0 || (amt > 0 && !v.location.trim())} onClick={() => run('stored.record', { billId: r.bill.id, lineId: r.line.id, date: asOf, amount: amt!, ...(v.location.trim() ? { location: v.location.trim() } : {}) }, amt! > 0 ? 'Stored materials recorded' : 'Marked as installed').then((x) => { if (x !== undefined) setF({ ...f, [r.line.id]: { amount: '', location: v.location } }); })}>Record</button></div></td></tr>; })}
+      </tbody></table></div>
+      <p className="muted small" style={{ margin: '4px 0 0' }}>What is stored at the draw date ({s.draws.find((d) => d.id === drawId)?.date}) shows in the form's “Stored materials” column and is left out of the two work-in-place columns; the total billed does not change. An entry dated after the draw date does not change this form. Records only: nothing posts to the ledger. Entries are never edited; a negative amount marks materials installed or corrects a mistake.</p>
+    </details>
+  );
+}
 export function LenderForm({ drawId }: { drawId: ID }) {
   const { s, toast } = useCtx(); const [print, setPrint] = useState(false);
   const f = lenderApplication(s, drawId), ok = f.ties.every((t) => t.ok);
@@ -234,8 +284,9 @@ export function LenderForm({ drawId }: { drawId: ID }) {
         <span style={{ marginLeft: 'auto' }} className="row"><button className="btn sm" onClick={() => navigator.clipboard.writeText(formCsv(f)).then(() => toast('Lender form copied as CSV — paste into Excel or Sheets'), () => toast('Clipboard is not available in this view', 'error'))}>Copy as CSV</button>
           <button className="btn sm" onClick={() => setPrint(true)}>Print view</button></span></div>
       {!ok && <div className="note warn">{f.ties.filter((t) => !t.ok).map((t) => <div key={t.label}>{t.label}: this form {fmt(t.form)}, draw package {fmt(t.drawPackage)}</div>)}</div>}
+      <StoredPanel drawId={drawId} />
       <FormSheet f={f} />
-      <p className="muted small" style={{ margin: 0 }}>The same draw as the other tabs, laid out as an application summary and a continuation sheet by schedule-of-values line. Scheduled values are contract lines plus approved change orders; costs not under a contract use the budget left for that cost code. Stored materials are not tracked and show as zero. Vendor credits and back-charges are not part of a draw and do not appear here. This is a generic layout, not any organization’s official form, and it is not signed or certified.</p>
+      <p className="muted small" style={{ margin: 0 }}>The same draw as the other tabs, laid out as an application summary and a continuation sheet by schedule-of-values line. Scheduled values are contract lines plus approved change orders; costs not under a contract use the budget left for that cost code. Stored materials come from what has been recorded as stored on each invoice line at the draw date. Vendor credits and back-charges are not part of a draw and do not appear here. This is a generic layout, not any organization’s official form, and it is not signed or certified.</p>
       {print && <div className="print-sheet" role="dialog" aria-label="Print view">
         <div className="row print-hide" style={{ marginBottom: 12 }}><button className="btn" onClick={() => setPrint(false)}>Close print view</button><span className="muted small">Use your browser’s Print command (Ctrl or ⌘ + P). Only this sheet prints. Landscape fits best. Inside an embedded preview the browser may print the surrounding page instead; open the app in its own tab or use the downloaded file.</span></div>
         <FormSheet f={f} />

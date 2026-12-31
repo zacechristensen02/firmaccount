@@ -9,6 +9,7 @@ import { approveBudgetTransfer, convertPotential, markBoughtOut, proposeBudgetTr
 import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
 import { saveAccrual, submitAccrual } from './accruals';
 import { receiveOnPo } from './purchaseOrders';
+import { recordStored } from './allocations';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -220,6 +221,9 @@ export function seedState(): State {
   approveRelease(s, riley, { releaseId: rel.id });
   requestRelease(s, morgan, { contractId: gc, amount: usd(20000), date: '2026-12-22', note: 'Utilities punch list complete' });   // left pending for approval
   // Draw #4 is left as a draft: pay application #4's lien waiver has only been requested, so submitting it raises the warning.
+  // Part of pay application #4 is steel delivered to the fabricator's yard and not yet erected: stored materials on the December draw.
+  { const b4 = s.bills.find((b) => b.id === inv('RB-PAYAPP-04'))!, steel = b4.lines.find((l) => l.costCodeId === cc('04-200'))!;
+    recordStored(s, morgan, { billId: b4.id, lineId: steel.id, date: '2026-12-10', amount: usd(120000), location: 'Fabricator yard, Springville (fictional)', note: 'Second-bay columns and joists' }); }
   createDraw(s, morgan, { projectId: payson, date: '2026-12-15', billIds: [inv('RB-PAYAPP-04'), inv('SLA-1102'), s.bills.find((b) => b.releaseId === rel.id)!.id], note: 'December draw' });
 
   // ---------- Valley Grove (pre-construction) ----------

@@ -21,9 +21,9 @@ const payson = () => s.projects.find((p) => p.entityId === 'E-PAYSON')!;
 function consistent(drawId: string) {
   const f = lenderApplication(s, drawId), p = drawPackage(s, drawId), m = f.summary;
   for (const t of f.ties) expect(t.ok, `draw #${f.draw.number}: ${t.label} ${t.form} vs ${t.drawPackage}`).toBe(true);
-  expect(m.currentDue).toBe(p.total); expect(f.totals.current).toBe(p.gross); expect(f.loanAmount + f.equityAmount).toBe(p.total);
-  for (const r of f.rows) { expect(r.completed).toBe(r.previous + r.current + r.stored); expect(r.balance).toBe(r.scheduled - r.completed); expect(r.stored).toBe(0); }
-  for (const k of ['scheduled', 'previous', 'current', 'completed', 'balance', 'retainage'] as const) expect(f.totals[k], k).toBe(f.rows.reduce((a, r) => a + r[k], 0));
+  expect(m.currentDue).toBe(p.total); expect(f.totals.previous + f.totals.current + f.totals.stored).toBe(p.totals.previous + p.gross); expect(f.loanAmount + f.equityAmount).toBe(p.total);
+  for (const r of f.rows) { expect(r.completed).toBe(r.previous + r.current + r.stored); expect(r.balance).toBe(r.scheduled - r.completed); expect(r.stored).toBeGreaterThanOrEqual(0); }
+  for (const k of ['scheduled', 'previous', 'current', 'stored', 'completed', 'balance', 'retainage'] as const) expect(f.totals[k], k).toBe(f.rows.reduce((a, r) => a + r[k], 0));
   expect(m.scheduled).toBe(m.originalScheduled + m.changeOrders); expect(m.completed).toBe(f.totals.completed);
   expect(m.retainageHeld).toBe(m.retainageOnWork - m.retainageReleased); expect(m.earnedLessRetainage).toBe(m.completed - m.retainageHeld);
   expect(m.currentDue).toBe(m.earnedLessRetainage - m.previousApplications); expect(m.balanceToFinish).toBe(m.scheduled - m.earnedLessRetainage);
@@ -38,7 +38,8 @@ describe('draw request in the lender layout', () => {
   it('shows the December draw by schedule-of-values line, with retainage withheld and released', () => {
     const f = consistent(s.draws.find((d) => d.status === 'draft')!.id), m = f.summary;
     expect(m.currentDue).toBe(usd(1315000));                                                               // pay app #4 net of 5% + architect + $40,000 retainage release
-    expect(f.totals.current).toBe(usd(1280000 + 59000)); expect(m.retainageReleased).toBe(usd(40000));
+    expect(f.totals.current + f.totals.stored).toBe(usd(1280000 + 59000)); expect(f.totals.stored).toBe(usd(120000)); expect(m.retainageReleased).toBe(usd(40000));   // $120,000 of pay app #4 is steel stored off site
+    expect(f.rows.find((r) => r.item === '04-200' && r.section.startsWith('PF-GC-001'))).toMatchObject({ stored: usd(120000) });
     expect(m.retainageOnWork).toBe(usd((830000 + 1120000 + 1140000 + 1280000) * 0.05));                    // 5% of pay applications 1–4
     const gc = f.rows.filter((r) => r.section.startsWith('PF-GC-001'));
     expect(gc.reduce((a, r) => a + r.scheduled, 0)).toBe(usd(8850000 + 95000 + 18000)); expect(m.changeOrders).toBe(usd(113000));   // contract plus approved change orders; the pending one is left out

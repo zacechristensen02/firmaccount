@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 243 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 252 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 11 gap-closure tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 20 gap-closure tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -239,8 +239,8 @@ Limits of what was built:
 - Insurance is one expiry date per vendor: no policy types, limits, or additional-insured checks.
 - Compliance rules apply to the whole organization, not per entity, project or vendor.
 - The rule in force when a payment is made is what counts; changing a rule later does not revisit earlier payments.
-- Lender form: a generic layout, not any organization's official form; not signed or certified. Stored materials are not
-  tracked (always zero). Vendor credits and back-charges are not part of a draw and do not appear. Scheduled values for
+- Lender form: a generic layout, not any organization's official form; not signed or certified. Stored materials are shown once someone records
+  them on an invoice line (gap closure, step 5). Vendor credits and back-charges are not part of a draw and do not appear. Scheduled values for
   costs outside contracts are taken from the budget. No PDF or Excel file is produced. Printing relies on the browser's
   own Print command, which may not isolate the sheet inside an embedded preview.
 - **1099 totals are a working report, not tax advice, and not reviewed by a CPA.** They do not decide who must receive a
@@ -453,7 +453,7 @@ Limits, as built:
 
 ## Gap closure (branch `gap-closure`)
 
-Closing the gaps left by earlier builds, outside Phase 4 and the Supabase go-live. Steps 1–3 are built; steps 4–7 are not
+Closing the gaps left by earlier builds, outside Phase 4 and the Supabase go-live. Steps 1–6 are built; step 7 is not
 started.
 
 | Step | Status | Where |
@@ -461,9 +461,9 @@ started.
 | 1. Job cost as of a date | **Done** | Development → Development Budgets (As of); Job Costing (Through) |
 | 2. Forecast payment lag, lender holdback, rate what-if | **Done** | Development → Cash Forecast → Projected funding |
 | 3. Purchase-order receipts and matching | **Done** | Development → Purchase Orders; bill approval |
-| 4. One bill allocated across entities | **Planned** | — |
-| 5. Stored materials on draws | **Planned** | — |
-| 6. Cash-basis statements | **Planned** | — |
+| 4. A bill's cost allocated to another entity | **Done** for cost not charged to a project | Accounts Payable → open a posted bill |
+| 5. Stored materials on draws | **Done** | Construction Draws → open a draw → Lender form |
+| 6. Cash-basis income statement | **Done** (derived report) | Reporting → Financial Statements → Cash basis |
 | 7. Data import: opening balances, chart of accounts, budgets from CSV | **Planned** | — |
 
 - **Job cost as of a date.** The budget report takes an optional date. Ledger entries, bills (invoice date), payments,
@@ -478,12 +478,27 @@ started.
   side by side. A bill on a purchase order cannot be approved for more than has been received; recording the receipt lets it
   through. Receipts cannot exceed the order and are never edited (a negative receipt with a note corrects one). Received and
   not billed feeds the accrual worksheet's suggestions. Receipts do not post to the ledger.
-- Three new commands (92 in total), in demo mode and database mode; migration 0014 (1 table, 58 in total). The database
-  keeps receipts append-only and only on purchase orders.
-- Tests (11): the dated report equals the ledger at each date and is unchanged without a date; an accrual shows at
+- **Allocation to another entity.** A controller with access to both entities moves part of a posted bill line to another
+  entity. Two entries post together: the paying entity records a receivable from the other entity in place of the cost; the
+  other entity records the cost and a payable back. Intercompany balances agree and the consolidated result does not change.
+  Limited to what is left on the line. Reversed only by posting the opposite entries. The vendor is still paid by the
+  paying entity; settling the balance uses the existing intercompany transfer.
+- **Stored materials.** Part of a draw invoice line can be recorded as materials stored and not yet installed, with where
+  they are. What is stored at the draw date shows in the lender form's stored-materials column and is left out of the two
+  work-in-place columns; the amount billed and the payment requested do not change and the form still ties to the draw
+  package. A negative entry marks materials installed. Records only; nothing posts.
+- **Cash-basis income statement.** Worked out from the accrual records: an expense counts when its bill is paid (each
+  payment spread over the bill's lines), revenue when the invoice is collected, any other entry only if it moved cash. Shown
+  beside the accrual figures with a four-line bridge; the bridge's accrual column must equal accrual net income and its cash
+  column cash-basis net income, and both are tested for every entity and period tried.
+- Six new commands (95 in total), in demo mode and database mode; migrations 0014 and 0015 (3 tables, 60 in total). The
+  database keeps receipts and stored-material entries append-only and allows an allocation only to be marked reversed.
+- Tests (20): allocation entries, limits and reversal; stored materials in the lender form; the cash-basis statement
+  reconciles; the dated report equals the ledger at each date and is unchanged without a date; an accrual shows at
   month-end without moving the forecast; lag, holdback and what-if arithmetic; receipt limits and the approval block; plus
   the server and database path. All existing tie-outs and the cash flow check are still zero.
-- Demo figures moved: none in the ledger. Valley Grove has a new purchase order (VG-PO-001, $64,000 committed, $40,000
+- Demo figures moved: none in the ledger. The December draw's lender form now shows $120,000 of structural steel as stored
+  materials (work this period on that line is $310,000 instead of $430,000; the total is unchanged). Valley Grove has a new purchase order (VG-PO-001, $64,000 committed, $40,000
   received) and one more invoice awaiting approval (BCE-702, $52,000), which is held because it is for $12,000 more than
   has been received.
 
@@ -494,11 +509,17 @@ Limits, as built:
 - With a payment lag the projection runs that many months past completion, so total projected interest goes up.
 - The holdback is one amount per loan; per-line lender budgets and draw conditions are not modeled. The rate is held level.
 - Purchase-order receipts are by value, not quantity or item; there is no receiving document or packing-slip attachment.
+- Allocation covers cost that is not charged to a project or contract (overhead, insurance, professional fees). Project
+  cost cannot be moved to another entity this way. There is no allocation at bill entry and no saved allocation template.
+- Stored materials are amounts on invoice lines, not an inventory of items; there is no bill of sale, insurance
+  certificate or storage photo attached. An entry dated after a draw's date does not change that draw's form.
+- The cash-basis statement is a derived management report, not a second set of books, not a tax return, and not reviewed by
+  a CPA. Payments are spread over a bill's lines in proportion; cost allocated to another entity counts for neither entity
+  until settled; there is no cash-basis balance sheet.
 
 ## Planned (not started)
 
-Gap closure remainder (steps 4–7): cross-entity bill allocation, stored materials on draws, cash-basis statements, data
-import (opening balances, chart of accounts, budgets from CSV).
+Gap closure remainder (step 7): data import (opening balances, chart of accounts, budgets from CSV).
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
 Phase 4 (deferred): leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,

@@ -8,7 +8,7 @@ import { budgetReport } from './projects';
 import type { Draw, ID, Project, State } from './types';
 
 export interface ContinuationRow {
-  section: string; item: string; description: string; scheduled: Cents; previous: Cents; current: Cents; /** materials stored but not yet installed: not tracked, always zero */ stored: Cents;
+  section: string; item: string; description: string; scheduled: Cents; previous: Cents; current: Cents; /** materials billed and stored but not yet installed at the draw date; left out of the two columns before it */ stored: Cents;
   completed: Cents; /** completed ÷ scheduled */ pct: number; balance: Cents; /** retainage withheld on this line through this application */ retainage: Cents;
 }
 export interface LenderApplication {
@@ -19,14 +19,14 @@ export interface LenderApplication {
   /** Each pair must be equal. They compare this layout with the draw package the rest of the app uses. */
   ties: { label: string; form: Cents; drawPackage: Cents; ok: boolean }[];
 }
-type Acc = { section: string; item: string; description: string; original: Cents; changes: Cents; previous: Cents; current: Cents; retainage: Cents; order: string };
+type Acc = { section: string; item: string; description: string; original: Cents; changes: Cents; previous: Cents; current: Cents; stored: Cents; retainage: Cents; order: string };
 
 export function lenderApplication(s: State, drawId: ID): LenderApplication {
   const pkg = drawPackage(s, drawId), draw = pkg.draw, project = pkg.project;
   const earlier = new Set(s.draws.filter((d) => d.projectId === draw.projectId && d.status !== 'void' && d.number < draw.number).flatMap((d) => d.items.map((i) => i.billId)));
   const mine = new Set(draw.items.map((i) => i.billId)), code = (id: ID) => must(s.costCodes.find((c) => c.id === id), 'Cost code');
   const acc = new Map<string, Acc>();
-  const row = (key: string, init: () => Omit<Acc, 'original' | 'changes' | 'previous' | 'current' | 'retainage'>) => { let r = acc.get(key); if (!r) acc.set(key, (r = { ...init(), original: 0, changes: 0, previous: 0, current: 0, retainage: 0 })); return r; };
+  const row = (key: string, init: () => Omit<Acc, 'original' | 'changes' | 'previous' | 'current' | 'stored' | 'retainage'>) => { let r = acc.get(key); if (!r) acc.set(key, (r = { ...init(), original: 0, changes: 0, previous: 0, current: 0, stored: 0, retainage: 0 })); return r; };
   // 1. Every schedule-of-values line of every contract on the project, with its approved change orders.
   const contracts = s.contracts.filter((c) => c.projectId === project.id && c.status !== 'draft');
   const contractRow = (contractId: ID, costCodeId: ID) => { const c = contracts.find((x) => x.id === contractId)!, cc = code(costCodeId);
@@ -34,7 +34,8 @@ export function lenderApplication(s: State, drawId: ID): LenderApplication {
   for (const c of contracts) for (const l of c.lines) contractRow(c.id, l.costCodeId).original += l.amount;
   for (const co of s.changeOrders) if (co.status === 'approved' && contracts.some((c) => c.id === co.contractId)) contractRow(co.contractId, co.costCodeId).changes += co.amount;
   // 2. The invoices in this draw and in earlier draws, line by line. Retainage on an invoice is spread over its lines.
-  let releasedPrev = 0, releasedCur = 0;
+  let releasedPrev = 0, releasedCur = 0, storedPrev = 0, storedCur = 0;
+  const storedAt = (lineId: ID) => Math.max(0, s.storedEntries.filter((e) => e.lineId === lineId && e.date <= draw.date).reduce((a, e) => a + e.amount, 0));
   for (const b of s.bills) {
     const prev = earlier.has(b.id), cur = mine.has(b.id);
     if (!prev && !cur) continue;
@@ -44,19 +45,23 @@ export function lenderApplication(s: State, drawId: ID): LenderApplication {
       if (l.projectId !== project.id || !l.costCodeId) return;
       const r = l.contractId && contracts.some((c) => c.id === l.contractId) ? contractRow(l.contractId, l.costCodeId)
         : row(`other|${l.costCodeId}`, () => ({ section: 'Project costs not under a contract', item: code(l.costCodeId!).code, description: code(l.costCodeId!).name, order: `2|${code(l.costCodeId!).code}` }));
-      if (cur) r.current += l.amount; else r.previous += l.amount;
-      r.retainage += ret[i];
+      // Materials still stored at the draw date are shown in their own column, not as work in place.
+      const st = Math.min(l.amount, storedAt(l.id));
+      if (cur) { r.current += l.amount - st; storedCur += st; } else { r.previous += l.amount - st; storedPrev += st; }
+      r.stored += st; r.retainage += ret[i];
     });
   }
   // 3. For costs outside contracts the scheduled value is the budget left for that cost code after its contracts, never less than what was drawn.
   const budget = new Map(budgetReport(s, project.id).rows.map((r) => [r.costCode.id, r.revisedBudget]));
   for (const [key, r] of acc) if (key.startsWith('other|')) { const id = key.slice(6);
     const committed = [...acc].filter(([k]) => !k.startsWith('other|') && k.endsWith(`|${id}`)).reduce((a, [, x]) => a + x.original + x.changes, 0);
-    r.original = Math.max((budget.get(id) ?? 0) - committed, r.previous + r.current); }
-  const rows: ContinuationRow[] = [...acc.values()].sort((a, b) => a.order.localeCompare(b.order)).map((r) => { const scheduled = r.original + r.changes, completed = r.previous + r.current;
-    return { section: r.section, item: r.item, description: r.description, scheduled, previous: r.previous, current: r.current, stored: 0, completed, pct: scheduled > 0 ? completed / scheduled : 0, balance: scheduled - completed, retainage: r.retainage }; });
+    r.original = Math.max((budget.get(id) ?? 0) - committed, r.previous + r.current + r.stored); }
+  const rows: ContinuationRow[] = [...acc.values()].sort((a, b) => a.order.localeCompare(b.order)).map((r) => { const scheduled = r.original + r.changes, completed = r.previous + r.current + r.stored;
+    return { section: r.section, item: r.item, description: r.description, scheduled, previous: r.previous, current: r.current, stored: r.stored, completed, pct: scheduled > 0 ? completed / scheduled : 0, balance: scheduled - completed, retainage: r.retainage }; });
   const sum = (f: (r: ContinuationRow) => Cents) => rows.reduce((a, r) => a + f(r), 0);
-  const scheduled = sum((r) => r.scheduled), completed = sum((r) => r.completed), previous = sum((r) => r.previous), current = sum((r) => r.current), retainageOnWork = sum((r) => r.retainage);
+  const scheduled = sum((r) => r.scheduled), completed = sum((r) => r.completed), retainageOnWork = sum((r) => r.retainage), stored = sum((r) => r.stored);
+  // Billed in earlier draws and in this one, whether installed or stored: these are what the draw package counts.
+  const previous = sum((r) => r.previous) + storedPrev, current = sum((r) => r.current) + storedCur;
   const changeOrders = [...acc.values()].reduce((a, r) => a + r.changes, 0);
   const retainagePrev = retainageOnWork - pkg.retainageWithheld;                 // withheld on earlier applications
   const retainageReleased = releasedPrev + releasedCur, retainageHeld = retainageOnWork - retainageReleased, earnedLessRetainage = completed - retainageHeld;
@@ -64,11 +69,11 @@ export function lenderApplication(s: State, drawId: ID): LenderApplication {
   const curRetainage = retainageOnWork - retainagePrev;
   const tie = (label: string, form: Cents, p: Cents) => ({ label, form, drawPackage: p, ok: form === p });
   return { draw, project, lender: pkg.loan.loan.lender, rows,
-    totals: { scheduled, previous, current, stored: 0, completed, pct: scheduled > 0 ? completed / scheduled : 0, balance: scheduled - completed, retainage: retainageOnWork },
+    totals: { scheduled, previous: previous - storedPrev, current: current - storedCur, stored, completed, pct: scheduled > 0 ? completed / scheduled : 0, balance: scheduled - completed, retainage: retainageOnWork },
     summary: { originalScheduled: scheduled - changeOrders, changeOrders, scheduled, completed, retainageOnWork, retainageReleased, retainageHeld, earnedLessRetainage, previousApplications, currentDue, balanceToFinish: scheduled - earnedLessRetainage },
     loanAmount: draw.loanAmount, equityAmount: currentDue - draw.loanAmount,
-    ties: [tie('Work this period', current, pkg.gross), tie('Retainage withheld this period', curRetainage, pkg.retainageWithheld), tie('Retainage released this period', releasedCur, pkg.retainageReleased),
-      tie('Current payment due', currentDue, pkg.total), tie('Previous applications (work)', previous, pkg.totals.previous), tie('Work to date', completed, pkg.totals.toDate)] };
+    ties: [tie(stored ? 'Work and stored materials billed this period' : 'Work this period', current, pkg.gross), tie('Retainage withheld this period', curRetainage, pkg.retainageWithheld), tie('Retainage released this period', releasedCur, pkg.retainageReleased),
+      tie('Current payment due', currentDue, pkg.total), tie('Previous applications (work)', previous, pkg.totals.previous), tie(stored ? 'Work and stored materials to date' : 'Work to date', completed, pkg.totals.toDate)] };
 }
 
 // ---------------------------------------------------------------- 1099 working totals

@@ -50,6 +50,8 @@ export const COLLECTIONS: Collection[] = [
   { key: 'poReceipts', table: 'po_receipts', frozen: true },
   { key: 'accrualWorksheets', table: 'accrual_worksheets', children: [{ field: 'lines', table: 'accrual_lines', fk: 'worksheet_id', mode: 'replace' }] },
   { key: 'bills', table: 'bills', children: [{ field: 'lines', table: 'bill_lines', fk: 'bill_id', mode: 'append' }, { field: 'approvals', table: 'bill_approvals', fk: 'bill_id', mode: 'replace' }] },
+  { key: 'billAllocations', table: 'bill_allocations' },
+  { key: 'storedEntries', table: 'stored_entries', frozen: true },
   { key: 'bankAccounts', table: 'bank_accounts' },
   { key: 'payments', table: 'payments' },
   { key: 'vendorCredits', table: 'vendor_credits', children: [{ field: 'lines', table: 'vendor_credit_lines', fk: 'credit_id', mode: 'append' }, { field: 'approvals', table: 'vendor_credit_approvals', fk: 'credit_id', mode: 'replace' }, { field: 'applications', table: 'vendor_credit_applications', fk: 'credit_id', mode: 'append' }] },

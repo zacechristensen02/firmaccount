@@ -130,7 +130,7 @@ describe('gap closure through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-MORGAN', AUTH.morgan); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley);
   }, 300000);
@@ -147,6 +147,26 @@ describe('gap closure through the server and database', () => {
     expect(st.projects.find((p) => p.id === pid(st))!.paymentLagMonths).toBe(1); expect(st.loans.find((l) => l.id === 'LOAN-PAYSON')!.forecastHoldback).toBe(usd(200000));
     expect(inBalanceTest(st, pid(st), NOW).result).toBe(usd(-65000));
   });
+  it('an allocation and stored materials run as commands and the database guards them', async () => {
+    let st = await readState(db, ORG);
+    expect(st.storedEntries.map((e) => e.amount)).toEqual([usd(120000)]);
+    const b = st.bills.find((x) => x.entityId === 'E-DEV' && x.jeId && x.lines[0].accountNumber === '6600')!;
+    expect((await run('morgan', 'bill.allocate', { billId: b.id, lineId: b.lines[0].id, toEntityId: 'E-GENEVA', amount: usd(12000), date: '2026-12-20', memo: 'Property accounting time' })).ok).toBe(false);
+    expect((await run('riley', 'bill.allocate', { billId: b.id, lineId: b.lines[0].id, toEntityId: 'E-GENEVA', amount: usd(12000), date: '2026-12-20', memo: 'Property accounting time' })).ok).toBe(true);
+    st = await readState(db, ORG); const a = st.billAllocations[0];
+    expect(a).toMatchObject({ status: 'posted', amount: usd(12000), toEntityId: 'E-GENEVA' }); expect(st.journal.filter((j) => j.source.type === 'bill_allocation').length).toBe(2);
+    await expect(pg.query(`update bill_allocations set amount = amount + 1 where org_id = $1 and id = $2`, [ORG, a.id])).rejects.toThrow(/cannot be edited/);
+    await expect(pg.query(`delete from bill_allocations where org_id = $1 and id = $2`, [ORG, a.id])).rejects.toThrow(/cannot be deleted/);
+    expect((await run('riley', 'bill.reverseAllocation', { allocationId: a.id, date: '2026-12-22', reason: 'Wrong property' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(st.billAllocations[0]).toMatchObject({ status: 'reversed', reverseReason: 'Wrong property' });
+    await expect(pg.query(`update bill_allocations set reverse_reason = 'x' where org_id = $1 and id = $2`, [ORG, a.id])).rejects.toThrow(/reversed and cannot be changed/);
+    const pa = st.bills.find((x) => x.invoiceNumber === 'RB-PAYAPP-04')!, line = pa.lines.find((l) => l.costCodeId === 'CC-04-200')!;
+    expect((await run('morgan', 'stored.record', { billId: pa.id, lineId: line.id, date: '2026-12-12', amount: -usd(70000) })).ok).toBe(true);
+    expect((await run('morgan', 'stored.record', { billId: pa.id, lineId: line.id, date: '2026-12-12', amount: -usd(70000) })).ok).toBe(false);
+    st = await readState(db, ORG); expect(st.storedEntries.reduce((x, e) => x + e.amount, 0)).toBe(usd(50000));
+    await expect(pg.query(`update stored_entries set amount = 1 where org_id = $1`, [ORG])).rejects.toThrow(/cannot be changed or deleted/);
+    expect(cashBasisIncome(st, st.entities.map((e) => e.id), undefined, undefined).ties.every((x) => x.ok)).toBe(true);
+  });
   it('the database keeps receipts append-only and on purchase orders', async () => {
     const st = await readState(db, ORG), id = st.poReceipts[0].id;
     await expect(pg.query(`update po_receipts set amount = amount + 1 where org_id = $1 and id = $2`, [ORG, id])).rejects.toThrow(/cannot be changed or deleted/);
@@ -154,5 +174,96 @@ describe('gap closure through the server and database', () => {
     const gc = st.contracts.find((c) => c.number === 'PF-GC-001')!;
     await expect(pg.query(`insert into po_receipts (org_id, id, contract_id, entity_id, cost_code_id, date, amount, received_by, received_at) values ($1, 'RCV-X', $2, 'E-PAYSON', 'CC-04-300', '2026-12-28', 100, 'U-MORGAN', now())`, [ORG, gc.id])).rejects.toThrow(/purchase orders/);
     await expect(pg.query(`update projects set payment_lag_months = 9 where org_id = $1 and id = $2`, [ORG, pid(st)])).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------- steps 4-6
+import { allocateBillLine, allocatedOut, recordStored, reverseAllocation, storedBalance } from '../src/domain/allocations';
+import { intercompanyBalances } from '../src/domain/banking';
+import { cashBasisIncome } from '../src/domain/cashBasis';
+import { cashFlow } from '../src/domain/cashflow';
+import { drawPackage } from '../src/domain/draws';
+import { lenderApplication } from '../src/domain/lenderForm';
+import { balanceSheet, incomeStatement } from '../src/domain/ledger';
+
+describe('a bill allocated across entities', () => {
+  const payroll = () => s.bills.find((b) => b.entityId === 'E-DEV' && b.jeId && b.lines.every((l) => !l.projectId) && b.lines[0].accountNumber === '6600')!;
+  const all = () => s.entities.map((e) => e.id);
+  it('posts balanced intercompany entries in both entities and leaves the consolidated result unchanged', () => {
+    const b = payroll(), l = b.lines[0], before = { dev: incomeStatement(s, ['E-DEV'], undefined, undefined).netIncome, gen: incomeStatement(s, ['E-GENEVA'], undefined, undefined).netIncome, all: incomeStatement(s, all(), undefined, undefined).netIncome };
+    const a = allocateBillLine(s, U('U-RILEY'), { billId: b.id, lineId: l.id, toEntityId: 'E-GENEVA', amount: usd(12000), date: '2026-12-20', memo: 'Property accounting time for Geneva' });
+    expect(a).toMatchObject({ status: 'posted', amount: usd(12000), toAccountNumber: '6600' }); expect(allocatedOut(s, l.id)).toBe(usd(12000));
+    const from = s.journal.find((j) => j.id === a.jeFromId)!, to = s.journal.find((j) => j.id === a.jeToId)!;
+    expect(from.entityId).toBe('E-DEV'); expect(to.entityId).toBe('E-GENEVA');
+    expect(from.lines.map((x) => [x.accountId.split(':')[1], x.debit, x.credit, x.counterpartyEntityId])).toEqual([['1300', usd(12000), 0, 'E-GENEVA'], ['6600', 0, usd(12000), undefined]]);
+    expect(to.lines.map((x) => [x.accountId.split(':')[1], x.debit, x.credit, x.counterpartyEntityId])).toEqual([['6600', usd(12000), 0, undefined], ['2300', 0, usd(12000), 'E-DEV']]);
+    expect(incomeStatement(s, ['E-DEV'], undefined, undefined).netIncome).toBe(before.dev + usd(12000)); expect(incomeStatement(s, ['E-GENEVA'], undefined, undefined).netIncome).toBe(before.gen - usd(12000));
+    expect(incomeStatement(s, all(), undefined, undefined).netIncome).toBe(before.all);
+    expect(intercompanyBalances(s).every((p) => p.inBalance)).toBe(true); expect(balanceSheet(s, all(), '2026-12-31', { eliminate: true } as never).difference).toBe(0);
+    expect(cashFlow(s, all(), '2026-12-01', '2026-12-31').check).toBe(0); zero();
+    expect(b.total).toBe(payroll().total);                                                 // the bill and what the vendor is owed do not change
+  });
+  it('is limited to what is left on the line, needs a controller with access to both entities, and refuses project lines', () => {
+    const b = payroll(), l = b.lines[0], go = (who: string, over: Partial<Parameters<typeof allocateBillLine>[2]> = {}) => code(() => allocateBillLine(s, U(who), { billId: b.id, lineId: l.id, toEntityId: 'E-GENEVA', amount: usd(1000), date: '2026-12-20', memo: 'x', ...over }));
+    expect(go('U-AVERY')).toBe('forbidden_role'); expect(go('U-RILEY', { toEntityId: 'E-DEV' })).toBe('same_entity'); expect(go('U-RILEY', { amount: l.amount + 1 })).toBe('over_allocated');
+    expect(go('U-RILEY', { memo: ' ' })).toBe('memo_required'); expect(go('U-RILEY', { amount: l.amount })).toBe('no error'); expect(go('U-RILEY', { amount: 1 })).toBe('over_allocated');
+    const pb = s.bills.find((x) => x.jeId && x.lines.some((y) => y.projectId))!;
+    expect(code(() => allocateBillLine(s, U('U-RILEY'), { billId: pb.id, lineId: pb.lines.find((y) => y.projectId)!.id, toEntityId: 'E-GENEVA', amount: 100, date: '2026-12-20', memo: 'x' }))).toBe('project_line');
+    const open = s.bills.find((x) => !x.jeId && x.lines.every((y) => !y.projectId));
+    if (open) expect(code(() => allocateBillLine(s, U('U-RILEY'), { billId: open.id, lineId: open.lines[0].id, toEntityId: 'E-GENEVA', amount: 100, date: '2026-12-20', memo: 'x' }))).toBe('not_posted');
+  });
+  it('is reversed by posting the opposite entries, never by editing', () => {
+    const b = payroll(), before = incomeStatement(s, ['E-DEV'], undefined, undefined).netIncome, n = s.journal.length;
+    const a = allocateBillLine(s, U('U-RILEY'), { billId: b.id, lineId: b.lines[0].id, toEntityId: 'E-GENEVA', amount: usd(12000), date: '2026-12-20', memo: 'Property accounting time' });
+    expect(code(() => reverseAllocation(s, U('U-RILEY'), { allocationId: a.id, date: '2026-12-22', reason: ' ' }))).toBe('reason_required');
+    reverseAllocation(s, U('U-RILEY'), { allocationId: a.id, date: '2026-12-22', reason: 'Wrong property' });
+    expect(s.journal.length).toBe(n + 4); expect(a).toMatchObject({ status: 'reversed', reverseReason: 'Wrong property' }); expect(allocatedOut(s, b.lines[0].id)).toBe(0);
+    expect(incomeStatement(s, ['E-DEV'], undefined, undefined).netIncome).toBe(before); expect(intercompanyBalances(s).every((p) => p.inBalance)).toBe(true);
+    expect(code(() => reverseAllocation(s, U('U-RILEY'), { allocationId: a.id, date: '2026-12-22', reason: 'again' }))).toBe('already_reversed'); zero();
+  });
+});
+
+describe('stored materials on a draw', () => {
+  const dec4 = () => s.draws.find((d) => d.status === 'draft')!, steel = () => { const b = s.bills.find((x) => x.invoiceNumber === 'RB-PAYAPP-04')!; return { b, l: b.lines.find((y) => y.costCodeId === 'CC-04-200')! }; };
+  it('shows in its own column without changing what is billed, and the form still ties', () => {
+    const f = lenderApplication(s, dec4().id), p = drawPackage(s, dec4().id), row = f.rows.find((r) => r.item === '04-200' && r.section.startsWith('PF-GC-001'))!;
+    expect(f.ties.every((t) => t.ok)).toBe(true); expect(f.totals.stored).toBe(usd(120000)); expect(row.stored).toBe(usd(120000));
+    expect(row.completed).toBe(row.previous + row.current + row.stored); expect(f.totals.previous + f.totals.current + f.totals.stored).toBe(p.totals.previous + p.gross);
+    expect(f.summary.currentDue).toBe(p.total);                                           // the payment requested is the same
+    for (const d of s.draws.filter((x) => x.id !== dec4().id)) expect(lenderApplication(s, d.id).totals.stored).toBe(0);   // earlier draws are dated before the materials were stored
+  });
+  it('installing materials moves them back to work in place; limits are enforced; nothing posts', () => {
+    const { b, l } = steel(), rec = (amount: number, extra: object = {}) => code(() => recordStored(s, U('U-MORGAN'), { billId: b.id, lineId: l.id, date: '2026-12-12', amount, ...extra }));
+    expect(rec(usd(10000))).toBe('location_required'); expect(rec(l.amount, { location: 'Yard' })).toBe('over_line'); expect(rec(-usd(120001))).toBe('below_zero'); expect(rec(0)).toBe('bad_amount');
+    expect(rec(-usd(70000))).toBe('no error'); expect(storedBalance(s, l.id)).toBe(usd(50000));
+    const f = lenderApplication(s, dec4().id); expect(f.totals.stored).toBe(usd(50000)); expect(f.ties.every((t) => t.ok)).toBe(true);
+    expect(code(() => recordStored(s, U('U-JORDAN'), { billId: b.id, lineId: l.id, date: '2026-12-12', amount: -100 }))).toBe('forbidden_role');
+    expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+});
+
+describe('cash-basis income statement', () => {
+  const all = () => s.entities.map((e) => e.id);
+  it('reconciles to the accrual statement for every entity and period tried', () => {
+    for (const ids of [all(), ['E-GENEVA'], ['E-DEV'], ['E-PAYSON'], ['E-FREEDOM']]) for (const [from, to] of [[undefined, undefined], ['2026-07-01', '2026-12-31'], ['2026-11-01', '2026-11-30'], ['2026-12-01', '2026-12-31']] as const) {
+      const c = cashBasisIncome(s, ids, from, to), a = incomeStatement(s, ids, from, to);
+      expect(c.ties.map((x) => x.ok), `${ids.join(',')} ${from}..${to}`).toEqual([true, true]);
+      expect(c.accrualNetIncome).toBe(a.netIncome); expect(c.difference).toBe(a.netIncome - c.netIncome); expect(c.netIncome).toBe(c.totalRevenue - c.totalExpenses);
+      expect(c.rows.reduce((x, r) => x + r.accrual * (r.type === 'revenue' ? 1 : -1), 0)).toBe(a.netIncome);
+    }
+  });
+  it('counts an expense when its bill is paid, not when it is approved, and leaves out depreciation', () => {
+    const c = cashBasisIncome(s, all(), undefined, undefined), a = incomeStatement(s, all(), undefined, undefined);
+    const dep = a.expenses.find((r) => r.number === '7100')!; expect(dep.net).toBeGreaterThan(0); expect(c.rows.find((r) => r.number === '7100')?.cash ?? 0).toBe(0);
+    expect(c.bridge.find((x) => x.label.startsWith('Entries with no cash'))!.cash).toBe(0);
+    expect(c.bridge.find((x) => x.label.startsWith('Entries that moved cash'))!.accrual).toBe(c.bridge.find((x) => x.label.startsWith('Entries that moved cash'))!.cash);
+  });
+  it('is a read-only view, and cost moved to another entity counts for neither until settled', () => {
+    const before = JSON.stringify(s); cashBasisIncome(s, all(), '2026-01-01', '2026-12-31'); expect(JSON.stringify(s)).toBe(before);
+    const b = s.bills.find((x) => x.entityId === 'E-DEV' && x.jeId && x.paid > 0 && x.lines[0].accountNumber === '6600')!, dev0 = cashBasisIncome(s, ['E-DEV'], undefined, undefined), gen0 = cashBasisIncome(s, ['E-GENEVA'], undefined, undefined);
+    allocateBillLine(s, U('U-RILEY'), { billId: b.id, lineId: b.lines[0].id, toEntityId: 'E-GENEVA', amount: Math.round(b.lines[0].amount / 4), date: '2026-12-20', memo: 'Quarter of the month for Geneva' });
+    const dev1 = cashBasisIncome(s, ['E-DEV'], undefined, undefined), gen1 = cashBasisIncome(s, ['E-GENEVA'], undefined, undefined);
+    expect(dev1.totalExpenses).toBe(dev0.totalExpenses - Math.round(b.paid / 4)); expect(gen1.totalExpenses).toBe(gen0.totalExpenses);
+    expect(dev1.ties.every((x) => x.ok)).toBe(true); expect(gen1.ties.every((x) => x.ok)).toBe(true);
   });
 });

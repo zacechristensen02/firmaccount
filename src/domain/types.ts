@@ -31,7 +31,7 @@ export interface JournalLine {
 }
 export type JournalSource =
   | 'manual' | 'opening' | 'bill' | 'bill_payment' | 'ar_invoice' | 'ar_receipt' | 'intercompany' | 'reversal' | 'bank' | 'loan_draw'
-  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual';
+  | 'interest' | 'placed_in_service' | 'depreciation' | 'asset_disposal' | 'year_end_close' | 'recurring' | 'payment_void' | 'vendor_credit' | 'accrual' | 'bill_allocation';
 export interface JournalEntry {
   id: ID; entityId: ID; date: ISODate; memo: string;
   /** closing = a year-end closing entry or its reversal: left out of income statements, included everywhere else */
@@ -251,6 +251,14 @@ export interface AccrualWorksheet {
   approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
   voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
 }
+/** Part of a posted bill's cost moved to another entity: the paying entity records a receivable from it, and it records the cost and a payable back. */
+export interface BillAllocation {
+  id: ID; billId: ID; lineId: ID; /** the entity that owns the bill */ entityId: ID; toEntityId: ID; amount: Cents; toAccountNumber: string; date: ISODate; memo: string;
+  status: 'posted' | 'reversed'; jeFromId: ID; jeToId: ID; createdBy: ID; createdAt: string;
+  reversedBy?: ID; reversedAt?: string; reverseReason?: string; reverseDate?: ISODate; revFromId?: ID; revToId?: ID;
+}
+/** Materials billed on a draw invoice that are stored and not yet installed. Append-only: a positive amount stores, a negative amount marks them installed. */
+export interface StoredEntry { id: ID; billId: ID; lineId: ID; entityId: ID; projectId: ID; date: ISODate; amount: Cents; location?: string; note?: string; recordedBy: ID; recordedAt: string }
 /** Goods or services received against a purchase order. Append-only; a mistake is corrected with a negative receipt. */
 export interface PoReceipt { id: ID; contractId: ID; entityId: ID; costCodeId: ID; date: ISODate; /** may be negative to correct an earlier receipt */ amount: Cents; note?: string; receivedBy: ID; receivedAt: string }
 export interface State {
@@ -268,7 +276,7 @@ export interface State {
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
-  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[];
+  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }
