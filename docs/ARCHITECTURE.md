@@ -159,6 +159,14 @@ tie-outs) are read-only functions over the same figures and save nothing. A clea
 the database layer saves changes by comparing records and has no delete path.
 
 
+## Gap closure
+
+`budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
+carry month-end accruals so that work accrued on contract lines reduces remaining commitments instead of inflating the
+forecast. `fundingForecast` reads `Project.paymentLagMonths` and `Loan.forecastHoldback` (saved projection inputs) and an
+unsaved `rateShiftBps` option. `domain/purchaseOrders.ts` holds append-only `poReceipts`; `poBillCheck` is called by
+`approveBill`, which refuses a bill for more than has been received on a purchase order line.
+
 ## Month-end accruals (`domain/accruals.ts`)
 
 An `AccrualWorksheet` per project and month holds lines of earned (percent complete × contract line, or an entered value)
@@ -217,7 +225,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-57 tables in thirteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+58 tables in fourteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.

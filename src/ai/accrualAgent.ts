@@ -2,6 +2,7 @@
 // A pure read: it returns suggestions with their reasons and has no way to save, submit or post anything. A person
 // reviews each figure on the worksheet and saves it. These are fixed rules, not a language model.
 import { billedThrough, inApproval, scheduledValue } from '../domain/accruals';
+import { receivedOnPo } from '../domain/purchaseOrders';
 import { spreadView, thisPeriod } from '../domain/cashForecast';
 import { periodEnd } from '../domain/interest';
 import { fmt, type Cents } from '../domain/money';
@@ -18,7 +19,10 @@ export function suggestAccruals(s: State, projectId: ID, period: string, now = t
     if (scheduled <= 0 || !code) continue;
     const reasons: string[] = []; let earned = billed;
     const pending = inApproval(s, c.id, ccId, end);
-    if (pending > 0) { earned = Math.max(earned, billed + pending); reasons.push(`${fmt(pending)} of invoices dated on or before ${end} are entered but not yet approved`); }
+    if (pending > 0 && c.type !== 'po') { earned = Math.max(earned, billed + pending); reasons.push(`${fmt(pending)} of invoices dated on or before ${end} are entered but not yet approved`); }
+    // On a purchase order the receipt is the evidence of work in place; an invoice for more than was received is not.
+    const received = c.type === 'po' ? receivedOnPo(s, c.id, ccId) : 0;
+    if (received > earned) { earned = received; reasons.push(`${fmt(received)} has been received on purchase order ${c.number}`); }
     const last = prior?.lines.find((l) => l.contractId === c.id && l.costCodeId === ccId);
     if (last && last.earned > earned) { earned = last.earned; reasons.push(`the ${prior!.period} accrual had ${fmt(last.earned)} of work in place, and work in place does not go down`); }
     // A spread someone saved for this cost code says how much cost they expect in the month. Used only when one contract carries the cost code.

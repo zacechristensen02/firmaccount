@@ -1,4 +1,5 @@
 // Accounts payable: vendors, bills, duplicate prevention, tiered approvals, posting, and (simulated) payments.
+import { poBillCheck } from './purchaseOrders';
 import { accountByRole, assertAccess, assertRole, audit, daysBetween, fail, must, nextId } from './core';
 import { postEntry, type LineInput } from './ledger';
 import { fmt, pctOf, type Cents } from './money';
@@ -83,6 +84,7 @@ export function billFlags(s: State, b: Pick<Bill, 'id' | 'vendorId' | 'lines' | 
   }
   const alreadyPosted = !!s.bills.find((x) => x.id === b.id)?.jeId;
   if (!alreadyPosted) for (const x of sovLineCheck(s, b as Bill)) if (x.over > 0) flags.push(`Overbills schedule-of-values line ${x.contractNumber} ${x.costCode} by ${fmt(x.over)}`);
+  if (!alreadyPosted) for (const x of poBillCheck(s, b as Bill)) if (x.over > 0) flags.push(`Bills purchase order ${x.contractNumber} ${x.costCode} for ${fmt(x.over)} more than has been received`);
   for (const [cid, amt] of byContract) {
     const cs = contractSummary(s, cid), billedAfter = cs.billed + (alreadyPosted ? 0 : amt);
     if (billedAfter > cs.revised) flags.push(`Overbilling: contract ${cs.contract.number} would be billed ${fmt(billedAfter)} against a revised value of ${fmt(cs.revised)}`);
@@ -178,6 +180,8 @@ export function approveBill(s: State, actor: User, billId: ID): Bill {
   const b = must(s.bills.find((x) => x.id === billId), 'Bill');
   const blocker = approvalBlocker(b, actor);
   if (blocker) fail('cannot_approve', blocker);
+  const unreceived = poBillCheck(s, b).filter((x) => x.over > 0);
+  if (unreceived.length) fail('po_not_received', `This bill is for ${unreceived.map((x) => `${fmt(x.over)} more than has been received on ${x.contractNumber} ${x.costCode}`).join('; ')}. Record the receipt on the purchase order first.`);
   const over = b.sovOverrideReason ? [] : sovLineCheck(s, b).filter((x) => x.over > 0);
   if (over.length) fail('line_overbilled', `${over.map((x) => `${x.contractNumber} ${x.costCode}: ${fmt(x.thisBill)} billed but only ${fmt(Math.max(0, x.remaining))} is left on the line (over by ${fmt(x.over)})`).join('; ')}. A controller must override with a reason before this bill can be approved.`);
   const role = pendingRoles(b).find((r) => actor.roles.includes(r))!;

@@ -3,7 +3,7 @@
 import { user } from './core';
 import type { State, User } from './types';
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export function emptyState(): State {
   return {
@@ -11,7 +11,7 @@ export function emptyState(): State {
     vendors: [], customers: [], bills: [], payments: [], arInvoices: [], receipts: [], bankAccounts: [], bankTxns: [],
     projects: [], costCodes: [], budgetLines: [], contracts: [], changeOrders: [], loans: [], properties: [],
     retainageReleases: [], lienWaivers: [], draws: [],
-    interestAccruals: [], serviceTransfers: [], fixedAssets: [], depreciationRuns: [], yearCloses: [], recurringTemplates: [], vendorCredits: [], potentialChanges: [], budgetTransfers: [], costSpreads: [], accrualWorksheets: [], complianceRules: [],   // a rule with no row behaves as "warn"
+    interestAccruals: [], serviceTransfers: [], fixedAssets: [], depreciationRuns: [], yearCloses: [], recurringTemplates: [], vendorCredits: [], potentialChanges: [], budgetTransfers: [], costSpreads: [], accrualWorksheets: [], poReceipts: [], complianceRules: [],   // a rule with no row behaves as "warn"
     approvalTiers: [], audit: [], aiLog: [],
   };
 }
@@ -32,7 +32,7 @@ export class LocalStorageAdapter implements PersistenceAdapter {
       if (raw) { const s = JSON.parse(raw) as State; return s.version === SCHEMA_VERSION ? s : null; }
       // Data saved by an earlier build is carried forward: it gains the newer collections, empty. Entries it already
       // holds are untouched. "Reset demo data" loads the current demo company instead.
-      for (const v of [9, 8, 7, 6, 5, 4, 3]) {
+      for (const v of [10, 9, 8, 7, 6, 5, 4, 3]) {
         const old = localStorage.getItem('ledgerline.state.v' + v);
         if (!old) continue;
         const s = JSON.parse(old) as State;

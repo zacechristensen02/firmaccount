@@ -110,6 +110,23 @@ export function setFundingRule(s: State, actor: User, input: { loanId: ID; rule:
   audit(s, actor.id, 'loan.funding_rule', `${loan.collateral}: ${input.rule === 'equity_first' ? 'equity first, then loan' : `loan funds ${input.shareBps! / 100}% of each month`}`, { entityId: loan.entityId, ref: loan.id });
   return loan;
 }
+/** Projection inputs only: how long after cost is incurred it is paid, and commitment the lender is expected to hold back. */
+export function setPaymentLag(s: State, actor: User, input: { projectId: ID; months: number }): Project {
+  const p = project(s, input.projectId);
+  assertAccess(actor, p.entityId); assertRole(actor, 'set the payment lag', 'pm', 'controller', 'executive');
+  if (!Number.isInteger(input.months) || input.months < 0 || input.months > 3) fail('bad_input', 'The payment lag is 0, 1, 2 or 3 months');
+  audit(s, actor.id, 'project.payment_lag', `${p.name}: forecast payment lag ${p.paymentLagMonths ?? 0} → ${input.months} month${input.months === 1 ? '' : 's'}`, { entityId: p.entityId, ref: p.id });
+  p.paymentLagMonths = input.months;
+  return p;
+}
+export function setForecastHoldback(s: State, actor: User, input: { loanId: ID; amount: Cents }): Loan {
+  const loan = must(s.loans.find((l) => l.id === input.loanId), 'Loan');
+  assertAccess(actor, loan.entityId); assertRole(actor, 'set the lender holdback', 'controller', 'executive');
+  if (!Number.isSafeInteger(input.amount) || input.amount < 0 || input.amount > loan.commitment) fail('bad_amount', 'The holdback is between zero and the loan commitment');
+  audit(s, actor.id, 'loan.forecast_holdback', `${loan.collateral}: forecast lender holdback ${fmt(loan.forecastHoldback ?? 0)} → ${fmt(input.amount)}`, { entityId: loan.entityId, ref: loan.id });
+  loan.forecastHoldback = input.amount;
+  return loan;
+}
 export function setCommittedEquity(s: State, actor: User, input: { projectId: ID; amount: Cents }): Project {
   const p = project(s, input.projectId);
   assertAccess(actor, p.entityId); assertRole(actor, 'set committed equity', 'controller', 'executive');
@@ -134,7 +151,8 @@ export interface FundingMonth {
   loanBalance: Cents; availability: Cents; equityRemaining: Cents; cumulativeInterest: Cents;
 }
 export interface FundingForecast {
-  project: Project; loan?: Loan; now: string; rule: 'equity_first' | 'loan_share'; loanShareBps?: number; equity: EquityPosition; openingBalance: Cents; openingAvailability: Cents;
+  project: Project; loan?: Loan; now: string; rule: 'equity_first' | 'loan_share'; loanShareBps?: number; equity: EquityPosition; openingBalance: Cents; /** commitment − balance − holdback */ openingAvailability: Cents;
+  /** months between cost and payment used */ paymentLagMonths: number; /** lender holdback taken out of availability */ holdback: Cents; /** rate used for projected interest, after any what-if shift */ rateBps: number; rateShiftBps: number;
   months: FundingMonth[]; totals: { cost: Cents; openingPayables: Cents; retainageWithheld: Cents; retainageReleased: Cents; toFund: Cents; loan: Cents; equity: Cents; gap: Cents; interest: Cents; interestToLoan: Cents; interestFromEquity: Cents; interestGap: Cents };
   /** interest for past months that has not been posted yet; included in the first month */ unpostedInterest: Cents;
   reserve: { /** Financing Costs budget less what has been charged to it */ remainingBudget: Cents; projectedInterest: Cents; /** remainingBudget − projectedInterest */ surplus: Cents; /** first month in which cumulative projected interest passes the remaining budget */ runsOut?: string };
@@ -146,9 +164,12 @@ export interface FundingForecast {
  * retainage is withheld at each contract's rate and all retainage is released in the final month; interest accrues on
  * the balance at the start of the month plus half a month on that month's loan funding, and is added to the loan.
  */
-export function fundingForecast(s: State, projectId: ID, now = thisPeriod()): FundingForecast {
+export function fundingForecast(s: State, projectId: ID, now = thisPeriod(), opts: { /** what-if only, never saved: added to the loan's rate for projected interest */ rateShiftBps?: number } = {}): FundingForecast {
   const p = project(s, projectId), rep = budgetReport(s, projectId), mc = monthlyCost(s, projectId, now), loan = p.loanId ? s.loans.find((l) => l.id === p.loanId) : undefined;
-  const pos = loan ? loanPosition(s, loan.id) : undefined, equity = equityPosition(s, projectId), rule = loan?.fundingRule ?? 'equity_first', periods = mc.futurePeriods;
+  const pos = loan ? loanPosition(s, loan.id) : undefined, equity = equityPosition(s, projectId), rule = loan?.fundingRule ?? 'equity_first';
+  const lag = p.paymentLagMonths ?? 0, holdback = Math.min(loan?.forecastHoldback ?? 0, Math.max(0, pos ? pos.commitment - pos.funded : 0)), rateShiftBps = opts.rateShiftBps ?? 0, rateBps = Math.max(0, (loan?.rateBps ?? 0) + rateShiftBps);
+  // Cost is paid `lag` months after the month it is forecast in, so the payment months run that much longer.
+  const periods = [...mc.futurePeriods]; for (let i = 0; i < lag; i++) periods.push(nextPeriod(periods[periods.length - 1] ?? now));
   const isFin = (c: CostCode) => c.category === 'financing';
   // Retainage expected on forecast cost: each contract's rate on what is left to bill on that contract line.
   const contracts = s.contracts.filter((c) => c.projectId === projectId && c.status !== 'draft');
@@ -163,12 +184,12 @@ export function fundingForecast(s: State, projectId: ID, now = thisPeriod()): Fu
     }
     const future = [...r.months].filter(([m]) => m >= now), total = future.reduce((a, [, x]) => a + x, 0);
     const codeRet = leftToBill > 0 && total > 0 ? Math.round((ret * Math.min(total, leftToBill)) / leftToBill) : 0, parts = allocate(codeRet, future.map(([, x]) => x));
-    future.forEach(([m, x], i) => { cost.set(m, (cost.get(m) ?? 0) + x); withheld.set(m, (withheld.get(m) ?? 0) + parts[i]); });
+    future.forEach(([m0, x], i) => { const m = nextPeriod(m0, lag); cost.set(m, (cost.get(m) ?? 0) + x); withheld.set(m, (withheld.get(m) ?? 0) + parts[i]); });
   }
   const heldNow = contracts.reduce((a, c) => a + retainagePosition(s, c.id).held, 0);
   const openingPayables = s.bills.filter((b) => b.entityId === p.entityId && b.lines.some((l) => l.projectId === projectId) || (b.kind === 'retainage_release' && contracts.some((c) => c.id === s.retainageReleases.find((r) => r.id === b.releaseId)?.contractId))).reduce((a, b) => a + openBalance(b), 0);
   const unpostedInterest = loan ? interestDue(s, loan.id).filter((m) => m < now).reduce((a, m) => a + interestPreview(s, loan.id, m).amount, 0) : 0;
-  let balance = pos?.funded ?? 0, avail = Math.max(0, pos ? pos.commitment - pos.funded : 0), eq = equity.remaining, cum = 0;
+  let balance = pos?.funded ?? 0, avail = Math.max(0, pos ? pos.commitment - pos.funded - holdback : 0), eq = equity.remaining, cum = 0;
   const openingBalance = balance, openingAvailability = avail, months: FundingMonth[] = [], totalWithheld = [...withheld.values()].reduce((a, x) => a + x, 0);
   periods.forEach((period, i) => {
     const c = cost.get(period) ?? 0, w = withheld.get(period) ?? 0, pay = i === 0 ? openingPayables : 0, rel = i === periods.length - 1 ? heldNow + totalWithheld : 0, toFund = pay + c - w + rel;
@@ -177,7 +198,7 @@ export function fundingForecast(s: State, projectId: ID, now = thisPeriod()): Fu
     else { e = Math.min(eq, toFund); ln = Math.min(avail, toFund - e); }
     const gap = toFund - ln - e; avail -= ln; eq -= e;
     const days = Number(periodEnd(period).slice(8));
-    const interest = loan ? interestFor(balance, loan.rateBps, days) + interestFor(ln, loan.rateBps, Math.floor(days / 2)) + (i === 0 ? unpostedInterest : 0) : 0;
+    const interest = loan ? interestFor(balance, rateBps, days) + interestFor(ln, rateBps, Math.floor(days / 2)) + (i === 0 ? unpostedInterest : 0) : 0;
     const toLoan = Math.min(avail, interest), fromEq = Math.min(eq, interest - toLoan), iGap = interest - toLoan - fromEq;
     avail -= toLoan; eq -= fromEq; balance += ln + toLoan; cum += interest;
     months.push({ period, cost: c, openingPayables: pay, retainageWithheld: w, retainageReleased: rel, toFund, loan: ln, equity: e, gap, interest, interestToLoan: toLoan, interestFromEquity: fromEq, interestGap: iGap, loanBalance: balance, availability: avail, equityRemaining: eq, cumulativeInterest: cum });
@@ -188,7 +209,10 @@ export function fundingForecast(s: State, projectId: ID, now = thisPeriod()): Fu
   if (mc.unspread !== 0) notes.push(`${fmt(mc.unspread)} of cost to complete is not in any month because ${mc.staleCount} saved spread${mc.staleCount === 1 ? ' is' : 's are'} out of date. Re-spread to include it.`);
   if (equity.assumed) notes.push('Committed equity has not been entered; budget less loan commitment is assumed.');
   if (!loan) notes.push('This project has no construction loan, so everything is funded by equity and no interest is projected.');
-  return { project: p, loan, now, rule, loanShareBps: loan?.loanShareBps, equity, openingBalance, openingAvailability, months,
+  if (lag > 0) notes.push(`Cost is assumed to be paid ${lag} month${lag === 1 ? '' : 's'} after the month it is forecast in.`);
+  if (holdback > 0) notes.push(`${fmt(holdback)} of the loan commitment is treated as held back by the lender and is not counted as available.`);
+  if (rateShiftBps !== 0) notes.push(`What-if: interest is projected at ${(rateBps / 100).toFixed(2)}%, the rate on file ${rateShiftBps > 0 ? 'plus' : 'less'} ${(Math.abs(rateShiftBps) / 100).toFixed(2)} points. Nothing is saved.`);
+  return { project: p, loan, now, rule, loanShareBps: loan?.loanShareBps, equity, openingBalance, openingAvailability, paymentLagMonths: lag, holdback, rateBps, rateShiftBps, months,
     totals: { cost: t('cost'), openingPayables: t('openingPayables'), retainageWithheld: t('retainageWithheld'), retainageReleased: t('retainageReleased'), toFund: t('toFund'), loan: t('loan'), equity: t('equity'), gap: t('gap'), interest: projectedInterest, interestToLoan: t('interestToLoan'), interestFromEquity: t('interestFromEquity'), interestGap: t('interestGap') },
     unpostedInterest, reserve: { remainingBudget, projectedInterest, surplus: remainingBudget - projectedInterest, runsOut: months.find((m) => m.cumulativeInterest > remainingBudget)?.period }, unspread: mc.unspread, notes };
 }
@@ -240,6 +264,7 @@ export function inBalanceTest(s: State, projectId: ID, now = thisPeriod()): InBa
   const notes: string[] = [];
   if (f.equity.assumed) notes.push('Committed equity has not been entered; budget less loan commitment is assumed.');
   if (!f.loan) notes.push('This project has no construction loan; the only remaining source is committed equity.');
+  if (f.holdback > 0) notes.push(`${fmt(f.holdback)} of the loan commitment is treated as held back by the lender and is left out of sources.`);
   if (interestBeyondBudget > 0) notes.push(`Projected interest to completion is ${fmt(interestBeyondBudget)} more than the cost to complete on financing cost codes; that amount is added to uses.`);
   if (uses.pending !== 0) notes.push(`${fmt(uses.pending)} of change orders are awaiting approval. They are not in the forecast and are shown as a third result.`);
   return { project: p, loan: f.loan, now, lines, interestBeyondBudget, uses, sources, result, resultWithPotential, resultWithPending, inBalance: result >= 0, inBalanceWithPotential: resultWithPotential >= 0,

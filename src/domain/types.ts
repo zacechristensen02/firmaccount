@@ -118,7 +118,7 @@ export interface Project {
   /** Warn when remaining contingency is below this share of cost still to complete, in basis points. Default 500 (5%). */
   contingencyAlertBps?: number;
   /** Equity the owners have committed to the project, entered by a person. When not set, the forecast assumes budget less loan commitment. */
-  committedEquity?: Cents;
+  committedEquity?: Cents; /** projection only: months between cost being incurred and being paid (0 to 3) */ paymentLagMonths?: number;
 }
 export type CostCategory = 'land' | 'soft' | 'hard' | 'financing' | 'contingency';
 export interface CostCode { id: ID; code: string; name: string; category: CostCategory }
@@ -225,6 +225,7 @@ export interface Loan {
   id: ID; entityId: ID; lender: string; kind: 'construction' | 'permanent'; commitment: Cents;
   rateBps: number; floating: boolean; maturity: ISODate; monthlyDebtService: Cents; accountNumber: string; collateral: string;
   /** How projected draws are split between loan and equity. Used by the cash forecast only; it does not control real draws. Default equity_first. */
+  /** projection only: commitment the lender is expected to hold back until completion; taken out of availability in the cash forecast and in-balance test, never out of real draws */ forecastHoldback?: Cents;
   fundingRule?: 'equity_first' | 'loan_share'; /** for loan_share: the loan's part of each month's funding, in basis points */ loanShareBps?: number;
 }
 export interface Property {
@@ -250,6 +251,8 @@ export interface AccrualWorksheet {
   approvedBy?: ID; approvedAt?: string; jeId?: ID; reversalJeId?: ID;
   voidedBy?: ID; voidedAt?: string; voidReason?: string; voidJeId?: ID; voidReversalJeId?: ID;
 }
+/** Goods or services received against a purchase order. Append-only; a mistake is corrected with a negative receipt. */
+export interface PoReceipt { id: ID; contractId: ID; entityId: ID; costCodeId: ID; date: ISODate; /** may be negative to correct an earlier receipt */ amount: Cents; note?: string; receivedBy: ID; receivedAt: string }
 export interface State {
   version: number; seq: Record<string, number>;
   users: User[]; currentUserId: ID;
@@ -265,7 +268,7 @@ export interface State {
   interestAccruals: InterestAccrual[]; serviceTransfers: ServiceTransfer[]; fixedAssets: FixedAsset[]; depreciationRuns: DepreciationRun[];
   yearCloses: YearClose[]; recurringTemplates: RecurringTemplate[];
   vendorCredits: VendorCredit[]; complianceRules: ComplianceRule[];
-  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[];
+  potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

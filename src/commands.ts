@@ -6,7 +6,8 @@ import { createCustomer, createInvoice, receivePayment } from './domain/ar';
 import { acceptMatch, addBankTxn, categorizeTxn, createBankAccount, importCsv, intercompanyTransfer, simulateFeed, unmatch } from './domain/banking';
 import { applyCredit, approveCredit, createCredit, rejectCredit, resolveBankReview, setComplianceRule, updateVendorCompliance, voidPayment } from './domain/apCorrections';
 import { approveBudgetTransfer, markBoughtOut, convertPotential, dropPotential, proposeBudgetTransfer, raisePotential, rejectBudgetTransfer, setContingencyAlert, updatePotential } from './domain/commitments';
-import { clearSpread, saveSpread, setCommittedEquity, setFundingRule } from './domain/cashForecast';
+import { clearSpread, saveSpread, setCommittedEquity, setForecastHoldback, setFundingRule, setPaymentLag } from './domain/cashForecast';
+import { receiveOnPo } from './domain/purchaseOrders';
 import { approveAccrual, returnAccrual, saveAccrual, submitAccrual, voidAccrual } from './domain/accruals';
 import { nextId } from './domain/core';
 import { closePeriod, createAccount, postManualEntry, reopenPeriod, reverseEntry, setAccountActive } from './domain/ledger';
@@ -125,6 +126,9 @@ export const COMMANDS: Record<string, Command> = {
   'pco.update': { shape: { potentialId: 's', amount: 'i', likelihood: 's', description: 's', contractId: 's?' }, run: (s, a, i) => updatePotential(s, a, i as any) },
   'pco.convert': { shape: { potentialId: 's', number: 's', date: 's', amount: 'i?', contractId: 's?' }, run: (s, a, i) => convertPotential(s, a, i as any) },
   'pco.drop': { shape: { potentialId: 's', reason: 's' }, run: (s, a, i) => dropPotential(s, a, i as any) },
+  'project.setPaymentLag': { shape: { projectId: 's', months: 'i' }, run: (s, a, i) => setPaymentLag(s, a, i as any) },
+  'loan.setForecastHoldback': { shape: { loanId: 's', amount: 'i' }, run: (s, a, i) => setForecastHoldback(s, a, i as any) },
+  'po.receive': { shape: { contractId: 's', costCodeId: 's', date: 's', amount: 'i', note: 's?' }, run: (s, a, i) => receiveOnPo(s, a, i as any) },
   'accrual.save': { shape: { projectId: 's', period: 's', lines: 'a' }, run: (s, a, i) => saveAccrual(s, a, i as any) },
   'accrual.submit': { shape: { worksheetId: 's' }, run: (s, a, i) => submitAccrual(s, a, i as any) },
   'accrual.return': { shape: { worksheetId: 's', reason: 's' }, run: (s, a, i) => returnAccrual(s, a, i as any) },

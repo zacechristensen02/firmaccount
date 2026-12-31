@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 232 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 243 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests and 19 month-end accrual tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests and 11 gap-closure tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -451,17 +451,62 @@ Limits, as built:
   suggestion, and the true-up cannot tell next month's new work apart from billing of the accrued work.
 - A bill dated in the month and posted after the accrual is flagged on the register, not corrected automatically.
 
+## Gap closure (branch `gap-closure`)
+
+Closing the gaps left by earlier builds, outside Phase 4 and the Supabase go-live. Steps 1–3 are built; steps 4–7 are not
+started.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Job cost as of a date | **Done** | Development → Development Budgets (As of); Job Costing (Through) |
+| 2. Forecast payment lag, lender holdback, rate what-if | **Done** | Development → Cash Forecast → Projected funding |
+| 3. Purchase-order receipts and matching | **Done** | Development → Purchase Orders; bill approval |
+| 4. One bill allocated across entities | **Planned** | — |
+| 5. Stored materials on draws | **Planned** | — |
+| 6. Cash-basis statements | **Planned** | — |
+| 7. Data import: opening balances, chart of accounts, budgets from CSV | **Planned** | — |
+
+- **Job cost as of a date.** The budget report takes an optional date. Ledger entries, bills (invoice date), payments,
+  credits, contracts, change orders, budget revisions and potential change orders are cut off at it. A month-end accrual
+  shows in actual cost on its month-end, in its own column; work accrued on contract lines is taken out of remaining
+  commitments so the forecast at completion does not move. With no date the report is exactly as before.
+- **Forecast inputs.** A payment lag of 0 to 3 months per project (project manager, controller or executive) and a lender
+  holdback per loan (controller or executive), both used only by the projection. A rate what-if (percentage points up or
+  down) recalculates projected interest on screen and is never saved. The holdback also comes out of sources in the
+  in-balance test and the sources and uses statement.
+- **Purchase orders.** Receipts are recorded by value against a purchase order line. Ordered, received and billed are shown
+  side by side. A bill on a purchase order cannot be approved for more than has been received; recording the receipt lets it
+  through. Receipts cannot exceed the order and are never edited (a negative receipt with a note corrects one). Received and
+  not billed feeds the accrual worksheet's suggestions. Receipts do not post to the ledger.
+- Three new commands (92 in total), in demo mode and database mode; migration 0014 (1 table, 58 in total). The database
+  keeps receipts append-only and only on purchase orders.
+- Tests (11): the dated report equals the ledger at each date and is unchanged without a date; an accrual shows at
+  month-end without moving the forecast; lag, holdback and what-if arithmetic; receipt limits and the approval block; plus
+  the server and database path. All existing tie-outs and the cash flow check are still zero.
+- Demo figures moved: none in the ledger. Valley Grove has a new purchase order (VG-PO-001, $64,000 committed, $40,000
+  received) and one more invoice awaiting approval (BCE-702, $52,000), which is held because it is for $12,000 more than
+  has been received.
+
+Limits, as built:
+- The dated report uses each record's own date and its current status, and forecast overrides are not dated, so it is not
+  a perfect reconstruction of what was known on that day. Only Development Budgets and Job Costing take a date; Project
+  Forecasting, Buyout and the cash forecast do not.
+- With a payment lag the projection runs that many months past completion, so total projected interest goes up.
+- The holdback is one amount per loan; per-line lender budgets and draw conditions are not modeled. The rate is held level.
+- Purchase-order receipts are by value, not quantity or item; there is no receiving document or packing-slip attachment.
+
 ## Planned (not started)
 
-Month-end accruals remainder: job cost as of a date (so accruals show in project reports), retainage accruals, operating-property accruals.
-Loan and cash forecast remainder: payment lag, rate scenarios, lender holdbacks and per-line lender budgets, PDF or Excel output.
-Phase 2 remainder: lender draw templates, purchase-order matching, payment lag and charted curves in the cash forecast.
-Phase 3 remainder: cash-basis reporting, non-calendar fiscal years, close checklist, noncontrolling interests.
-Phase 4: leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,
-distributions, investor accounts, waterfalls, cash-flow forecasting, portfolio analytics, custom saved reports.
-Platform: Supabase database and authentication, server-side API, document storage and OCR, email intake, live LLM provider,
-all third-party integrations, PDF/Excel export, customizable dashboards, notifications delivery, vendor credit memos,
-1099 reporting, cross-entity bill allocation, payment voids.
+Gap closure remainder (steps 4–7): cross-entity bill allocation, stored materials on draws, cash-basis statements, data
+import (opening balances, chart of accounts, budgets from CSV).
+Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
+operating-property accruals, per-line lender budgets, charted forecast curves.
+Phase 4 (deferred): leases, CAM/NNN reconciliation, operating expense budgets, amortization and covenants, capital calls,
+distributions, investor accounts, waterfalls, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
+Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
+a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,
+notification delivery.
+Not something software can close: review by a CPA, and an independent security review.
 
 ## Known limitations
 

@@ -8,6 +8,7 @@ import { acceptMatch, addBankTxn, cashLines, feedDescription, intercompanyTransf
 import { approveBudgetTransfer, convertPotential, markBoughtOut, proposeBudgetTransfer, raisePotential } from './commitments';
 import { saveSpread, setCommittedEquity, setFundingRule } from './cashForecast';
 import { saveAccrual, submitAccrual } from './accruals';
+import { receiveOnPo } from './purchaseOrders';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
 import { pctOf, usd, type Cents } from './money';
@@ -233,6 +234,10 @@ export function seedState(): State {
   bill({ entityId: 'E-VG', vendorId: V.arch, invoiceNumber: 'SLA-1131', invoiceDate: '2026-12-02', description: 'Design development — progress', lines: [dev(vg, '02-100', 74250, 'DD phase', vArch)] }, 'approved');
   bill({ entityId: 'E-VG', vendorId: V.legal, invoiceNumber: 'HC-12240', invoiceDate: '2026-12-11', description: 'Entitlement and REA counsel', lines: [dev(vg, '08-200', 18600, 'Legal — entitlements')] }, 'awaiting');
   bill({ entityId: 'E-VG', vendorId: V.civil, invoiceNumber: 'BCE-631', invoiceDate: '2026-12-18', description: 'Preliminary civil and traffic study', lines: [dev(vg, '02-200', 36000, 'Preliminary civil')] }, 'review');
+  // A purchase order with a receipt for part of it, and an invoice for more than has been received (held until the rest is received).
+  const vgPo = createContract(s, morgan, { projectId: vg, vendorId: V.civil, number: 'VG-PO-001', title: 'Geotechnical borings and report', type: 'po', retainageBps: 0, status: 'executed', date: '2026-12-01', lines: [{ costCodeId: cc('02-200'), amount: usd(64000) }] }).id;
+  receiveOnPo(s, morgan, { contractId: vgPo, costCodeId: cc('02-200'), date: '2026-12-15', amount: usd(40000), note: 'Field borings complete; report outstanding' });
+  bill({ entityId: 'E-VG', vendorId: V.civil, invoiceNumber: 'BCE-702', invoiceDate: '2026-12-22', description: 'Geotechnical investigation — progress billing', lines: [dev(vg, '02-200', 52000, 'Borings and draft report', vgPo)] }, 'awaiting');
   intercompanyTransfer(s, riley, { fromEntityId: 'E-HOLD', toEntityId: 'E-VG', amount: usd(250000), date: '2026-11-12', memo: 'Pre-development advance pending construction loan closing' });
 
   // ---------- Stabilized properties: rent, operating costs, debt service ----------

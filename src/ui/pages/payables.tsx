@@ -1,3 +1,4 @@
+import { poBillCheck } from '../../domain/purchaseOrders';
 import { useMemo, useState } from 'react';
 import { extractInvoice, recommend, type Extraction } from '../../ai/classifier';
 import { AGING_LABELS, apAging, approvalBlocker, bucketOf, openBalance, pendingRoles, creditUnapplied } from '../../domain/ap';
@@ -9,6 +10,7 @@ import { Badge, Card, Confidence, CopyCsv, Field, Modal, Money, PageHead, Status
 import { useCtx } from '../ctx';
 import { complianceReady, CompliancePrompt, PaymentRow, VendorCredits } from './apx';
 import { SovPanel, sovBlocked } from './commit';
+const poBlocked = (s: Parameters<typeof poBillCheck>[0], b: Parameters<typeof poBillCheck>[1] & { jeId?: string; status: string }): boolean => !b.jeId && b.status !== 'rejected' && poBillCheck(s, b).some((x) => x.over > 0);
 import { JeView } from './ledger';
 
 const STATUSES: BillStatus[] = ['received', 'processing', 'needs_review', 'awaiting_approval', 'approved', 'scheduled', 'paid', 'disputed', 'rejected'];
@@ -150,7 +152,7 @@ function BillModal({ id, onClose }: { id: ID; onClose: () => void }) {
         <h3>Actions for {me.name} ({me.roles.join(', ')})</h3>
         {(b.status === 'needs_review' || b.status === 'disputed') && <div className="row"><button className="btn primary" onClick={() => run('bill.submit', { billId: b.id }, 'Submitted for approval')}>Submit for approval</button><span className="muted small">Routes to: {b.requiredRoles.join(' + ')}</span></div>}
         <SovPanel bill={b} />
-        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker || sovBlocked(s, b)} onClick={() => run('bill.approve', { billId: b.id }, 'Approval recorded')}>Approve</button>{!blocker && sovBlocked(s, b) && <span className="muted small">Blocked by the schedule-of-values check above</span>}{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
+        {b.status === 'awaiting_approval' && <div className="row"><button className="btn primary" disabled={!!blocker || sovBlocked(s, b) || poBlocked(s, b)} onClick={() => run('bill.approve', { billId: b.id }, 'Approval recorded')}>Approve</button>{!blocker && sovBlocked(s, b) && <span className="muted small">Blocked by the schedule-of-values check above</span>}{poBlocked(s, b) && <span className="small"><Badge tone="bad">not yet received</Badge> {poBillCheck(s, b).filter((x) => x.over > 0).map((x) => `${fmt(x.over)} more than has been received on ${x.contractNumber}`).join('; ')}. Record the receipt under Purchase Orders first. </span>}{blocker && <span className="muted small">{blocker}. Switch user in the top bar to act as another role.</span>}</div>}
         {!b.jeId && b.status !== 'rejected' && <div className="row" style={{ marginTop: 8 }}><input placeholder="Reason (required to reject or dispute)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
           <button className="btn" onClick={() => run('bill.reject', { billId: b.id, reason, as: 'disputed' }, 'Marked disputed')}>Dispute</button><button className="btn danger" onClick={() => run('bill.reject', { billId: b.id, reason }, 'Bill rejected')}>Reject</button></div>}
         {(b.status === 'approved' || b.status === 'scheduled') && <>

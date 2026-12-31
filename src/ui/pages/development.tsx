@@ -1,3 +1,4 @@
+import { poMatch } from '../../domain/purchaseOrders';
 import { useState } from 'react';
 import { openBalance } from '../../domain/ap';
 import { projectRollups } from '../../domain/metrics';
@@ -49,14 +50,14 @@ export function Projects() {
 export function Budgets() {
   const { s, run, toast, params, me, asOf } = useCtx();
   const { projects, pid, setPid, project } = useProject();
-  const [drill, setDrill] = useState<ID | null>((params.code as ID) ?? null);
+  const [drill, setDrill] = useState<ID | null>((params.code as ID) ?? null); const [at, setAt] = useState<string>((params.asOf as string) ?? '');
   const [b, setB] = useState({ costCodeId: s.costCodes[0].id, amount: '', mode: 'original' as 'original' | 'revision', memo: '' });
   if (!project) return <div><PageHead title="Development Budgets" /><p className="muted">No projects in this scope. Create one under Projects.</p></div>;
-  const r = budgetReport(s, pid), t = r.totals;
+  const dated = /^\d{4}-\d{2}-\d{2}$/.test(at), r = budgetReport(s, pid, dated ? { asOf: at } : {}), t = r.totals;
   const cols: [string, (x: Omit<BudgetRow, 'costCode'>) => number, string][] = [
     ['Original budget', (x) => x.originalBudget, ''], ['Budget revisions', (x) => x.revisions, 'Approved revisions'], ['Revised budget', (x) => x.revisedBudget, 'Original + revisions'],
     ['Original commitments', (x) => x.originalCommitments, 'Executed contract values'], ['Approved COs', (x) => x.approvedCOs, 'Approved change orders'], ['Revised commitments', (x) => x.revisedCommitments, 'Contracts + approved change orders'],
-    ['Actual costs', (x) => x.actual, 'Incurred, from the general ledger'], ['Remaining commitments', (x) => x.remainingCommitments, 'Revised commitments − billed against contracts'], ['Uncommitted forecast', (x) => x.uncommittedForecast, 'Budget not yet committed or spent outside contracts'],
+    ['Actual costs', (x) => x.actual, 'Incurred, from the general ledger'], ...(dated ? [['Of which accrued, not billed', (x: Omit<BudgetRow, 'costCode'>) => x.accrued, 'Month-end accruals included in actual costs at this date'] as [string, (x: Omit<BudgetRow, 'costCode'>) => number, string]] : []), ['Remaining commitments', (x) => x.remainingCommitments, 'Revised commitments − billed against contracts − work accrued on contracts'], ['Uncommitted forecast', (x) => x.uncommittedForecast, 'Budget not yet committed or spent outside contracts'],
     ['Forecast at completion', (x) => x.forecastAtCompletion, 'Actual + remaining commitments + uncommitted forecast, unless a project manager has overridden the cost to complete (see Project Forecasting)'], ['Projected variance', (x) => x.variance, 'Revised budget − forecast; negative = over budget'],
   ];
   const save = () => { let amount = 0; try { amount = toCents(b.amount); } catch { return toast('Enter a valid amount', 'error'); }
@@ -65,9 +66,12 @@ export function Budgets() {
     <div className="grid">
       <PageHead title="Development Budget" sub={<>{project.name} · {s.entities.find((e) => e.id === project.entityId)?.name}. Commitments, incurred cost and payments are tracked separately and never added together. Click a cost code for its contracts, invoices and postings.</>}>
         <ProjectPicker projects={projects} value={pid} onChange={(id) => { setPid(id); setDrill(null); }} />
+        <label className="small muted">As of <input type="date" value={at} onChange={(e) => setAt(e.target.value)} aria-label="As of date" /></label>{dated && <button className="btn sm" onClick={() => setAt('')}>Show everything</button>}
         <CopyCsv toast={toast} header={['Cost code', 'Description', ...cols.map((c) => c[0]), '% complete']} rows={r.rows.map((x) => [x.costCode.code, x.costCode.name, ...cols.map((c) => c[1](x) / 100), (x.pctComplete * 100).toFixed(1)])} />
       </PageHead>
-      <div className="kpis">{[['Revised budget', t.revisedBudget], ['Incurred to date', t.actual], ['Paid to date', t.paid], ['Remaining commitments', t.remainingCommitments], ['Forecast at completion', t.forecastAtCompletion], ['Projected variance', t.variance], ['Pending change orders', t.pendingCOs]].map(([l, v]) =>
+      {dated ? <div className="note warn"><strong>As of {at}.</strong> Ledger entries, bills (by invoice date), payments, credits, contracts, change orders, budget revisions and potential change orders are cut off at this date. Each record's current status is used, and forecast overrides are not dated, so this is not a perfect picture of what was known on that day. {t.accrued !== 0 ? <>Actual costs include {fmt(t.accrued)} of month-end accruals; work accrued on contract lines is taken out of remaining commitments so the forecast does not count it twice.</> : 'No month-end accrual is outstanding at this date.'}</div>
+        : <p className="muted small" style={{ margin: 0 }}>Showing everything posted, whatever its date. A month-end accrual and its reversal cancel out here; pick an “as of” date (a month-end) to see cost including the accrual.</p>}
+      <div className="kpis">{[['Revised budget', t.revisedBudget], [dated ? `Incurred through ${at}` : 'Incurred to date', t.actual], ['Paid to date', t.paid], ['Remaining commitments', t.remainingCommitments], ['Forecast at completion', t.forecastAtCompletion], ['Projected variance', t.variance], ['Pending change orders', t.pendingCOs]].map(([l, v]) =>
         <div className="kpi" key={l as string} style={{ cursor: 'default' }}><div className="label">{l}</div><div className="value" style={{ fontSize: 17 }}><Money v={v as number} cents={false} color={l === 'Projected variance'} /></div></div>)}
         <div className="kpi" style={{ cursor: 'default' }}><div className="label">Percent complete (cost)</div><div className="value" style={{ fontSize: 17 }}>{(t.pctComplete * 100).toFixed(1)}%</div></div></div>
       <Card>
@@ -127,15 +131,16 @@ function CostCodeDrill({ projectId, costCodeId, onClose }: { projectId: ID; cost
 export function JobCosting() {
   const { s, toast } = useCtx();
   const { projects, pid, setPid, project } = useProject();
-  const [code, setCode] = useState('all'); const [je, setJe] = useState<ID | null>(null);
+  const [code, setCode] = useState('all'); const [je, setJe] = useState<ID | null>(null); const [at, setAt] = useState('');
   if (!project) return <div><PageHead title="Job Costing" /><p className="muted">No projects in this scope.</p></div>;
-  const rows = s.journal.flatMap((j) => j.lines.filter((l) => l.projectId === pid && (code === 'all' || l.costCodeId === code)).map((l) => ({ j, l, cc: s.costCodes.find((c) => c.id === l.costCodeId) }))).sort((a, b) => b.j.date.localeCompare(a.j.date));
+  const rows = s.journal.flatMap((j) => j.lines.filter((l) => l.projectId === pid && (code === 'all' || l.costCodeId === code) && (!at || j.date <= at)).map((l) => ({ j, l, cc: s.costCodes.find((c) => c.id === l.costCodeId) }))).sort((a, b) => b.j.date.localeCompare(a.j.date));
   const net = rows.reduce((a, r) => a + r.l.debit - r.l.credit, 0);
   return (
     <div className="grid">
       <PageHead title="Job Costing" sub="Every ledger posting tagged to the project, by cost code. This is the transaction detail behind the Actual costs column of the budget.">
         <ProjectPicker projects={projects} value={pid} onChange={setPid} />
         <select value={code} onChange={(e) => setCode(e.target.value)}><option value="all">All cost codes</option>{s.costCodes.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select>
+        <label className="small muted">Through <input type="date" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Through date" /></label>
         <CopyCsv toast={toast} header={['Date', 'Entry', 'Cost code', 'Memo', 'Debit', 'Credit']} rows={rows.map((r) => [r.j.date, r.j.id, r.cc?.code ?? '', r.l.memo || r.j.memo, r.l.debit / 100, r.l.credit / 100])} />
       </PageHead>
       <Card><Table rows={rows} onRow={(r) => setJe(r.j.id)} rowKey={(r) => r.l.id} empty="No costs posted." cols={[{ header: 'Date', cell: (r) => r.j.date }, { header: 'Entry', cell: (r) => <span className="mono">{r.j.id}</span> }, { header: 'Cost code', cell: (r) => (r.cc ? `${r.cc.code} ${r.cc.name}` : '') }, { header: 'Memo', cell: (r) => r.l.memo || r.j.memo },
@@ -159,9 +164,35 @@ export function Contracts({ only }: { only?: Contract['type'] }) {
         { header: 'Type', cell: (r) => <>{r.contract.type} {r.overbilled && <Badge tone="bad">overbilled</Badge>}</> }, { header: 'Original', num: true, cell: (r) => <M v={r.original} /> }, { header: 'Approved COs', num: true, cell: (r) => <M v={r.approvedCOs} /> },
         { header: 'Pending COs', num: true, cell: (r) => (r.pendingCOs ? <M v={r.pendingCOs} /> : '—') }, { header: 'Revised', num: true, cell: (r) => <M v={r.revised} /> }, { header: 'Billed', num: true, cell: (r) => <M v={r.billed} /> }, { header: 'Paid', num: true, cell: (r) => <M v={r.paid} /> },
         { header: 'Retainage held', num: true, cell: (r) => <M v={r.retainageHeld} /> }, { header: 'Remaining', num: true, cell: (r) => <M v={r.remaining} /> }]} /></Card>
+      {only === 'po' && <PoMatch />}
       {open && <ContractModal id={open} onClose={() => setOpen(null)} />}
       {creating && <ContractForm type={only} onClose={() => setCreating(false)} onDone={(id) => { setCreating(false); setOpen(id); }} />}
     </div>
+  );
+}
+
+// Ordered, received and billed side by side, with a form to record a receipt.
+function PoMatch() {
+  const { s, scope, run, asOf, me, toast } = useCtx(); const rows = poMatch(s, scope);
+  const [f, setF] = useState<Record<string, { amount: string; note: string }>>({});
+  const can = me.roles.includes('admin') || ['pm', 'accounting', 'controller'].some((r) => me.roles.includes(r as never));
+  const STATUS = { nothing_received: ['nothing received', 'warn'], part_received: ['part received', 'info'], received_not_billed: ['received, not billed', 'warn'], matched: ['matched', 'ok'] } as const;
+  return (
+    <Card title="Ordered, received and billed" right={<CopyCsv toast={toast} header={['Purchase order', 'Vendor', 'Cost code', 'Ordered', 'Received', 'Billed', 'Invoices in approval', 'Received, not billed', 'Not yet received', 'Status']} rows={rows.map((r) => [r.contract.number, r.vendor ?? '', r.costCode.code, r.ordered / 100, r.received / 100, r.billed / 100, r.inApproval / 100, r.receivedNotBilled / 100, r.openOrder / 100, STATUS[r.status][0]])} />}>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Purchase order</th><th>Cost code</th><th className="num">Ordered</th><th className="num">Received</th><th className="num">Billed</th><th className="num">Invoices in approval</th><th className="num">Received, not billed</th><th>Status</th><th>Record a receipt</th></tr></thead>
+        <tbody>{rows.length === 0 && <tr><td colSpan={9} className="muted">No purchase orders in this scope.</td></tr>}
+          {rows.map((r) => { const key = `${r.contract.id}|${r.costCode.id}`, v = f[key] ?? { amount: '', note: '' }; let amt: number | null = null; try { amt = v.amount.trim() ? toCents(v.amount) : null; } catch { amt = null; }
+            return <tr key={key}><td className="nowrap"><span className="mono">{r.contract.number}</span><div className="muted small">{r.vendor}</div></td><td className="nowrap"><span className="mono">{r.costCode.code}</span> {r.costCode.name}</td>
+              <td className="num"><M v={r.ordered} /></td><td className="num"><M v={r.received} /></td><td className="num"><M v={r.billed} /></td><td className="num">{r.inApproval ? <>{fmt(r.inApproval, { cents: false })}{r.billed + r.inApproval > r.received && <div><Badge tone="bad">more than received</Badge></div>}</> : ''}</td>
+              <td className="num">{r.receivedNotBilled ? <M v={r.receivedNotBilled} /> : ''}</td><td><Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge></td>
+              <td><div className="row"><input className="num" style={{ width: 110 }} value={v.amount} onChange={(e) => setF({ ...f, [key]: { ...v, amount: e.target.value } })} placeholder="0.00" inputMode="decimal" aria-label={`Value received ${r.contract.number}`} />
+                <input style={{ width: 170 }} value={v.note} onChange={(e) => setF({ ...f, [key]: { ...v, note: e.target.value } })} placeholder="Note (needed for a correction)" aria-label="Receipt note" />
+                <button className="btn sm" disabled={!can || amt === null || amt === 0} title={can ? '' : 'Project manager, accounting or controller'} onClick={() => run('po.receive', { contractId: r.contract.id, costCodeId: r.costCode.id, date: asOf, amount: amt!, ...(v.note.trim() ? { note: v.note.trim() } : {}) }, 'Receipt recorded').then((x) => { if (x !== undefined) setF({ ...f, [key]: { amount: '', note: '' } }); })}>Receive</button></div></td></tr>; })}</tbody>
+      </table></div>
+      <p className="muted small" style={{ padding: '0 14px 10px' }}>A bill on a purchase order cannot be approved for more than has been received on that line; record the receipt first. Receipts are by value, not quantity, and cannot exceed what was ordered. A receipt is never edited: enter a negative amount with a note to correct one. Receipts do not post to the general ledger; “received, not billed” is a candidate for the month-end accrual, and the accrual worksheet's suggestions pick it up.</p>
+      {s.poReceipts.filter((x) => scope.includes(x.entityId)).length > 0 && <div style={{ padding: '0 14px 10px' }} className="small">{s.poReceipts.filter((x) => scope.includes(x.entityId)).slice(-8).reverse().map((x) => <div key={x.id}><span className="mono">{x.id}</span> {x.date} · {s.contracts.find((c) => c.id === x.contractId)?.number} · {fmt(x.amount)} · {s.users.find((u) => u.id === x.receivedBy)?.name}{x.note ? ` · ${x.note}` : ''}</div>)}</div>}
+    </Card>
   );
 }
 

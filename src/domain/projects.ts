@@ -130,6 +130,8 @@ export interface BudgetRow {
   originalCommitments: Cents; approvedCOs: Cents; pendingCOs: Cents; revisedCommitments: Cents;
   /** Incurred cost, read from the ledger (journal lines tagged with this project + cost code). */
   actual: Cents; paid: Cents; billedOnContracts: Cents;
+  /** Month-end accruals still in `actual` at the as-of date (always 0 when the report is not dated, because each accrual posts with its reversal). */
+  accrued: Cents; /** the part of `accrued` that is unbilled work on contract lines; treated like billing so the forecast does not count it twice */ accruedOnContracts: Cents;
   remainingCommitments: Cents; uncommittedForecast: Cents;
   /** Cost still to come as calculated: remaining commitments + uncommitted forecast. */
   calcToComplete: Cents; /** actual + calcToComplete */ calcForecast: Cents;
@@ -139,53 +141,69 @@ export interface BudgetRow {
   /** Open potential change orders on this cost code. Shown beside the forecast; never part of commitments or of forecastAtCompletion. */
   exposure: Cents; /** forecastAtCompletion + exposure */ forecastWithExposure: Cents; /** revisedBudget − forecastWithExposure */ varianceWithExposure: Cents;
 }
-export interface BudgetReport { project: Project; rows: BudgetRow[]; totals: Omit<BudgetRow, 'costCode'> }
+export interface BudgetReport { project: Project; rows: BudgetRow[]; totals: Omit<BudgetRow, 'costCode'>; /** set when the report was asked for as of a date */ asOf?: ISODate }
 
 /**
  * Commitments, incurred cost and payments are three separate measures and are never added together:
  *   forecast at completion = incurred + remaining commitments (revised commitments − billed against contracts)
  *                          + uncommitted forecast (budget not yet committed or spent outside contracts)
  */
-export function budgetReport(s: State, projectId: ID): BudgetReport {
-  const project = must(s.projects.find((p) => p.id === projectId), 'Project');
+/**
+ * With `opts.asOf`, every dated record is cut off at that date: ledger entries, bills (invoice date), payments, credits,
+ * contracts, change orders, budget revisions and potential change orders. Each record's current status is used (a change
+ * order approved later counts from its own date), and forecast overrides are not dated. Without it, everything is included.
+ */
+export function budgetReport(s: State, projectId: ID, opts: { asOf?: ISODate } = {}): BudgetReport {
+  const project = must(s.projects.find((p) => p.id === projectId), 'Project'), asOf = opts.asOf, on = (d: ISODate) => !asOf || d <= asOf;
   const acc = new Map<ID, Omit<BudgetRow, 'costCode'>>();
   const row = (ccId: ID) => {
     let r = acc.get(ccId);
     if (!r) acc.set(ccId, (r = { originalBudget: 0, revisions: 0, revisedBudget: 0, originalCommitments: 0, approvedCOs: 0, pendingCOs: 0,
-      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, calcToComplete: 0, calcForecast: 0, toComplete: 0, overridden: false, forecastAtCompletion: 0, variance: 0, pctComplete: 0, exposure: 0, forecastWithExposure: 0, varianceWithExposure: 0 }));
+      revisedCommitments: 0, actual: 0, paid: 0, billedOnContracts: 0, accrued: 0, accruedOnContracts: 0, remainingCommitments: 0, uncommittedForecast: 0, calcToComplete: 0, calcForecast: 0, toComplete: 0, overridden: false, forecastAtCompletion: 0, variance: 0, pctComplete: 0, exposure: 0, forecastWithExposure: 0, varianceWithExposure: 0 }));
     return r;
   };
   for (const b of s.budgetLines.filter((x) => x.projectId === projectId)) {
-    const r = row(b.costCodeId); r.originalBudget += b.original; r.revisions += b.revisions.reduce((a, x) => a + x.amount, 0);
+    const r = row(b.costCodeId); r.originalBudget += b.original; r.revisions += b.revisions.reduce((a, x) => a + (on(x.date) ? x.amount : 0), 0);
   }
-  const contracts = s.contracts.filter((c) => c.projectId === projectId && c.status !== 'draft');
+  const contracts = s.contracts.filter((c) => c.projectId === projectId && c.status !== 'draft' && on(c.date));
   const contractIds = new Set(contracts.map((c) => c.id));
   for (const c of contracts) for (const l of c.lines) row(l.costCodeId).originalCommitments += l.amount;
-  for (const co of s.changeOrders.filter((x) => contractIds.has(x.contractId))) {
+  for (const co of s.changeOrders.filter((x) => contractIds.has(x.contractId) && on(x.date))) {
     if (co.status === 'approved') row(co.costCodeId).approvedCOs += co.amount;
     if (co.status === 'pending') row(co.costCodeId).pendingCOs += co.amount;
   }
   // Incurred cost comes from the general ledger, not from the bill sub-ledger.
-  for (const je of s.journal) for (const l of je.lines) {
-    if (l.projectId === projectId && l.costCodeId) row(l.costCodeId).actual += l.debit - l.credit;
+  const accrualEntries = new Set(s.journal.filter((j) => j.source.type === 'accrual').map((j) => j.id));
+  for (const je of s.journal) if (on(je.date)) for (const l of je.lines) {
+    if (l.projectId !== projectId || !l.costCodeId) continue;
+    row(l.costCodeId).actual += l.debit - l.credit;
+    if (accrualEntries.has(je.id) || (je.source.type === 'reversal' && je.source.id && accrualEntries.has(je.source.id))) row(l.costCodeId).accrued += l.debit - l.credit;
+  }
+  // Accruals outstanding at the as-of date: posted at their month-end, not yet reversed. Only possible when the report is dated.
+  if (asOf) for (const w of s.accrualWorksheets) {
+    if (w.projectId !== projectId || w.status !== 'posted') continue;
+    const [y, m] = w.period.split('-').map(Number), end = `${w.period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    if (end <= asOf && asOf.slice(0, 7) === w.period) for (const l of w.lines) if (l.contractId) row(l.costCodeId).accruedOnContracts += l.amount;
   }
   for (const b of s.bills.filter(posted)) {
-    const paidParts = allocate(b.paid, b.lines.map((l) => l.amount));
+    if (!on(b.invoiceDate)) continue;
+    const paidAsOf = asOf ? s.payments.filter((p) => p.billId === b.id && p.date <= asOf && !(p.voidDate && p.voidDate <= asOf)).reduce((a, p) => a + p.amount, 0) : b.paid;
+    const paidParts = allocate(paidAsOf, b.lines.map((l) => l.amount));
     b.lines.forEach((l, i) => {
       if (l.projectId !== projectId || !l.costCodeId) return;
       const r = row(l.costCodeId); r.paid += paidParts[i];
       if (l.contractId && contractIds.has(l.contractId)) r.billedOnContracts += l.amount;
     });
   }
-  for (const c of s.vendorCredits) if (c.status === 'approved') for (const l of c.lines)
+  for (const c of s.vendorCredits) if (c.status === 'approved' && on(c.date)) for (const l of c.lines)
     if (l.projectId === projectId && l.costCodeId && l.contractId && contractIds.has(l.contractId)) row(l.costCodeId).billedOnContracts -= l.amount;
-  for (const pc of s.potentialChanges) if (pc.projectId === projectId && pc.status === 'open') row(pc.costCodeId).exposure += pc.amount;
+  for (const pc of s.potentialChanges) if (pc.projectId === projectId && pc.status === 'open' && on(pc.date)) row(pc.costCodeId).exposure += pc.amount;
   const rows: BudgetRow[] = [];
   for (const [ccId, r] of acc) {
     r.revisedBudget = r.originalBudget + r.revisions;
     r.revisedCommitments = r.originalCommitments + r.approvedCOs;
-    r.remainingCommitments = Math.max(0, r.revisedCommitments - r.billedOnContracts);
-    const nonContractActual = r.actual - r.billedOnContracts;
+    r.remainingCommitments = Math.max(0, r.revisedCommitments - r.billedOnContracts - r.accruedOnContracts);
+    const nonContractActual = r.actual - r.billedOnContracts - r.accruedOnContracts;
     r.uncommittedForecast = Math.max(0, r.revisedBudget - r.revisedCommitments - nonContractActual);
     r.calcToComplete = r.remainingCommitments + r.uncommittedForecast; r.calcForecast = r.actual + r.calcToComplete;
     const bl = s.budgetLines.find((b) => b.projectId === projectId && b.costCodeId === ccId);
@@ -199,11 +217,11 @@ export function budgetReport(s: State, projectId: ID): BudgetReport {
   }
   rows.sort((a, b) => a.costCode.code.localeCompare(b.costCode.code));
   const keys = ['originalBudget', 'revisions', 'revisedBudget', 'originalCommitments', 'approvedCOs', 'pendingCOs', 'revisedCommitments', 'actual', 'paid',
-    'billedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'calcToComplete', 'calcForecast', 'toComplete', 'forecastAtCompletion', 'variance', 'exposure', 'forecastWithExposure', 'varianceWithExposure'] as const;
+    'billedOnContracts', 'accrued', 'accruedOnContracts', 'remainingCommitments', 'uncommittedForecast', 'calcToComplete', 'calcForecast', 'toComplete', 'forecastAtCompletion', 'variance', 'exposure', 'forecastWithExposure', 'varianceWithExposure'] as const;
   const totals = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + r[k], 0)])) as unknown as Omit<BudgetRow, 'costCode'>;
   totals.pctComplete = totals.forecastAtCompletion > 0 ? totals.actual / totals.forecastAtCompletion : 0;
   totals.overridden = rows.some((r) => r.overridden);
-  return { project, rows, totals };
+  return { project, rows, totals, asOf };
 }
 
 /** What is still sitting in Construction in Progress for a project: every CIP posting tagged to it, including transfers out. */
