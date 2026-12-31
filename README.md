@@ -17,7 +17,7 @@ Requires Node 20+.
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 204 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (24), commitment control (22), cash forecast (13), server and database (24), database mode in the browser (8)
+npm test           # 213 tests: accounting engine (42), Phase 2 (35), Phase 3 (36), AP corrections (24), commitment control (22), cash forecast (22), server and database (24), database mode in the browser (8)
 npm run build      # type-check, then static build into dist/
 npm run preview    # serve the build
 ```
@@ -90,7 +90,9 @@ Phase 2, using the demo data on Payson Flex Industrial:
 29. **Development → Cash Forecast** — Payson's remaining cost by month (change the Tilt-Up spread as Morgan; the months must
     add up), how each month would be funded between equity and the loan, and whether the interest reserve lasts (it does,
     with about $40,862 to spare). As Riley, lower committed equity to $4,000,000 to see a projected shortfall. These are
-    planning projections, not lender calculations; nothing here posts.
+    planning projections, not lender calculations; nothing here posts. The **In-balance test** tab shows remaining sources
+    against remaining uses line by line ($135,000 in balance; $43,000 with open potential change orders), and **Sources and
+    uses** gives the project statement with its ledger tie-outs, Copy CSV and a print view.
 
 Phase 3 follows general accounting practice. It has not been reviewed by a CPA and makes no claim of GAAP or tax compliance.
 

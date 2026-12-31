@@ -192,3 +192,101 @@ export function fundingForecast(s: State, projectId: ID, now = thisPeriod()): Fu
     totals: { cost: t('cost'), openingPayables: t('openingPayables'), retainageWithheld: t('retainageWithheld'), retainageReleased: t('retainageReleased'), toFund: t('toFund'), loan: t('loan'), equity: t('equity'), gap: t('gap'), interest: projectedInterest, interestToLoan: t('interestToLoan'), interestFromEquity: t('interestFromEquity'), interestGap: t('interestGap') },
     unpostedInterest, reserve: { remainingBudget, projectedInterest, surplus: remainingBudget - projectedInterest, runsOut: months.find((m) => m.cumulativeInterest > remainingBudget)?.period }, unspread: mc.unspread, notes };
 }
+
+// ---------------------------------------------------------------- 4. Loan-in-balance test
+export interface InBalanceLine {
+  costCode: CostCode; revisedBudget: Cents; /** incurred to date, from the ledger */ incurred: Cents; /** incurred but not yet paid: approved bills and retainage held */ unpaid: Cents;
+  costToComplete: Cents; /** unpaid + costToComplete */ remainingUse: Cents; /** open potential change orders */ potential: Cents; /** change orders awaiting approval */ pending: Cents;
+  /** revisedBudget − incurred − costToComplete; negative when the line is forecast over budget */ lineVariance: Cents; note?: string;
+}
+export interface InBalanceTest {
+  project: Project; loan?: Loan; now: string; lines: InBalanceLine[];
+  /** projected interest (step 3) beyond the cost to complete on financing cost codes; zero when the reserve lasts */ interestBeyondBudget: Cents;
+  uses: { unpaid: Cents; costToComplete: Cents; interestBeyondBudget: Cents; total: Cents; potential: Cents; pending: Cents };
+  sources: { loanAvailability: Cents; equityRemaining: Cents; equityAssumed: boolean; total: Cents };
+  /** sources − uses on the current forecast */ result: Cents; /** result − open potential change orders */ resultWithPotential: Cents; /** resultWithPotential − change orders awaiting approval */ resultWithPending: Cents;
+  inBalance: boolean; inBalanceWithPotential: boolean;
+  /** equity that would have to be added to bring each case back to zero */ equityNeeded: Cents; equityNeededWithPotential: Cents; notes: string[];
+}
+/** Interest added to the loan from the reserve, by cost code. It is incurred cost that no bill paid; the loan funded it. */
+function loanFundedInterest(s: State, p: Project): Map<ID, Cents> {
+  const out = new Map<ID, Cents>();
+  for (const a of s.interestAccruals) {
+    if (a.loanId !== p.loanId || a.paidFrom !== 'reserve') continue;
+    const je = s.journal.find((j) => j.id === a.jeId); if (!je) continue;
+    for (const l of je.lines) if (l.projectId === p.id && l.costCodeId) out.set(l.costCodeId, (out.get(l.costCodeId) ?? 0) + l.debit - l.credit);
+  }
+  return out;
+}
+/**
+ * Remaining uses against remaining sources, line by line. Uses: for each cost code, cost incurred but not yet paid plus
+ * the forecast cost to complete. Sources: loan commitment not yet funded, plus committed equity not yet contributed.
+ * A planning test only; it reads the ledger and the forecast and saves nothing.
+ */
+export function inBalanceTest(s: State, projectId: ID, now = thisPeriod()): InBalanceTest {
+  const p = project(s, projectId), rep = budgetReport(s, projectId), f = fundingForecast(s, projectId, now), cap = loanFundedInterest(s, p);
+  const lines: InBalanceLine[] = rep.rows.map((r) => {
+    const unpaid = r.actual - r.paid - (cap.get(r.costCode.id) ?? 0);
+    return { costCode: r.costCode, revisedBudget: r.revisedBudget, incurred: r.actual, unpaid, costToComplete: r.toComplete, remainingUse: unpaid + r.toComplete, potential: r.exposure, pending: r.pendingCOs,
+      lineVariance: r.revisedBudget - r.actual - r.toComplete, note: r.overridden ? 'cost to complete overridden' : undefined };
+  }).filter((l) => l.revisedBudget !== 0 || l.incurred !== 0 || l.remainingUse !== 0 || l.potential !== 0 || l.pending !== 0);
+  const sumOf = (k: 'unpaid' | 'costToComplete' | 'potential' | 'pending') => lines.reduce((a, l) => a + l[k], 0);
+  const finToComplete = lines.filter((l) => l.costCode.category === 'financing').reduce((a, l) => a + l.costToComplete, 0);
+  const interestBeyondBudget = Math.max(0, f.reserve.projectedInterest - finToComplete);
+  const uses = { unpaid: sumOf('unpaid'), costToComplete: sumOf('costToComplete'), interestBeyondBudget, total: 0, potential: sumOf('potential'), pending: sumOf('pending') };
+  uses.total = uses.unpaid + uses.costToComplete + uses.interestBeyondBudget;
+  const sources = { loanAvailability: f.openingAvailability, equityRemaining: f.equity.remaining, equityAssumed: f.equity.assumed, total: f.openingAvailability + f.equity.remaining };
+  const result = sources.total - uses.total, resultWithPotential = result - uses.potential, resultWithPending = resultWithPotential - uses.pending;
+  const notes: string[] = [];
+  if (f.equity.assumed) notes.push('Committed equity has not been entered; budget less loan commitment is assumed.');
+  if (!f.loan) notes.push('This project has no construction loan; the only remaining source is committed equity.');
+  if (interestBeyondBudget > 0) notes.push(`Projected interest to completion is ${fmt(interestBeyondBudget)} more than the cost to complete on financing cost codes; that amount is added to uses.`);
+  if (uses.pending !== 0) notes.push(`${fmt(uses.pending)} of change orders are awaiting approval. They are not in the forecast and are shown as a third result.`);
+  return { project: p, loan: f.loan, now, lines, interestBeyondBudget, uses, sources, result, resultWithPotential, resultWithPending, inBalance: result >= 0, inBalanceWithPotential: resultWithPotential >= 0,
+    equityNeeded: Math.max(0, -result), equityNeededWithPotential: Math.max(0, -resultWithPotential), notes };
+}
+
+// ---------------------------------------------------------------- 5. Sources and uses
+export interface SourcesUsesRow { label: string; code?: string; toDate: Cents; remaining: Cents; total: Cents; memo?: boolean }
+export interface SourcesUses {
+  project: Project; now: string; asOf: string; uses: SourcesUsesRow[]; sources: SourcesUsesRow[];
+  totals: { uses: Omit<SourcesUsesRow, 'label'>; sources: Omit<SourcesUsesRow, 'label'> };
+  /** loan commitment that the forecast does not need (the in-balance result when it is positive) */ unusedCommitment: Cents; /** remaining uses that no source covers */ fundingGap: Cents;
+  ties: { label: string; statement: Cents; ledger: Cents; ok: boolean }[];
+}
+/**
+ * One statement per project: where the money has come from and gone to date (from the ledger), what is still to come
+ * (projection), and the total at completion. Remaining equity is taken at the committed amount; the loan covers the rest
+ * up to its availability; anything still uncovered is shown as a funding gap so that total sources always equal total uses.
+ */
+export function sourcesAndUses(s: State, projectId: ID, now = thisPeriod()): SourcesUses {
+  const t = inBalanceTest(s, projectId, now), p = t.project, pos = p.loanId ? loanPosition(s, p.loanId) : undefined, eq = equityPosition(s, projectId);
+  const uses: SourcesUsesRow[] = t.lines.filter((l) => l.incurred !== 0 || l.costToComplete !== 0).map((l) => ({ code: l.costCode.code, label: l.costCode.name, toDate: l.incurred, remaining: l.costToComplete, total: l.incurred + l.costToComplete }));
+  if (t.interestBeyondBudget > 0) uses.push({ label: 'Projected interest beyond the Financing Costs forecast', toDate: 0, remaining: t.interestBeyondBudget, total: t.interestBeyondBudget });
+  const add = (rows: SourcesUsesRow[]) => rows.filter((r) => !r.memo).reduce((a, r) => ({ toDate: a.toDate + r.toDate, remaining: a.remaining + r.remaining, total: a.total + r.total }), { toDate: 0, remaining: 0, total: 0 });
+  const U = add(uses), loanToDate = pos?.funded ?? 0, unpaid = t.uses.unpaid;
+  // Remaining cash need = cost still to incur + what is incurred but unpaid. Equity first at its commitment, then the loan.
+  const need = U.remaining + unpaid, equityToCome = Math.min(eq.remaining, Math.max(0, need)), loanToCome = Math.min(t.sources.loanAvailability, Math.max(0, need - equityToCome)), gap = Math.max(0, need - equityToCome - loanToCome);
+  const sources: SourcesUsesRow[] = [
+    { label: `Construction loan${pos ? ` (commitment ${fmt(pos.commitment)})` : ''}`, toDate: loanToDate, remaining: loanToCome, total: loanToDate + loanToCome },
+    { label: `Equity${eq.assumed ? ' (commitment assumed)' : ` (commitment ${fmt(eq.committed)})`}`, toDate: eq.contributed, remaining: equityToCome, total: eq.contributed + equityToCome },
+    { label: 'Cost incurred, not yet paid (payables and retainage held)', toDate: unpaid, remaining: -unpaid, total: 0 },
+  ];
+  if (gap > 0) sources.push({ label: 'Funding gap (no source identified)', toDate: 0, remaining: gap, total: gap });
+  const S = add(sources);
+  // Ledger figures for the tie-out, each taken a different way from the statement's own figure.
+  const ledgerCost = s.journal.reduce((a, je) => a + je.lines.reduce((x, l) => x + (l.projectId === p.id && l.costCodeId ? l.debit - l.credit : 0), 0), 0);
+  const contracts = s.contracts.filter((c) => c.projectId === p.id && c.status !== 'draft');
+  const openBills = s.bills.filter((b) => b.jeId && b.kind !== 'retainage_release' && b.lines.some((l) => l.projectId === p.id)).reduce((a, b) => a + openBalance(b), 0)
+    + s.bills.filter((b) => b.jeId && b.kind === 'retainage_release' && contracts.some((c) => c.id === s.retainageReleases.find((r) => r.id === b.releaseId)?.contractId)).reduce((a, b) => a + openBalance(b), 0);
+  const held = contracts.reduce((a, c) => a + retainagePosition(s, c.id).held, 0);
+  const fundedDraws = s.draws.filter((d) => d.loanId === p.loanId && d.status === 'funded').reduce((a, d) => a + d.loanAmount, 0);
+  const ties = [
+    { label: 'Uses to date = project cost in the general ledger', statement: U.toDate, ledger: ledgerCost },
+    { label: 'Loan balance in the general ledger = funded draws + interest added to the loan', statement: loanToDate, ledger: fundedDraws + (p.loanId ? reserveInterest(s, p.loanId) : 0) },
+    { label: 'Not yet paid = open approved bills + retainage held', statement: unpaid, ledger: openBills + held },
+    { label: 'Sources to date = uses to date', statement: S.toDate, ledger: U.toDate },
+    { label: 'Total sources = total uses', statement: S.total, ledger: U.total },
+  ].map((x) => ({ ...x, ok: x.statement === x.ledger }));
+  return { project: p, now, asOf: today(), uses, sources, totals: { uses: U, sources: S }, unusedCommitment: Math.max(0, t.sources.loanAvailability - loanToCome), fundingGap: gap, ties };
+}

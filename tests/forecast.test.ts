@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCommand } from '../src/commands';
 import { cashFlow } from '../src/domain/cashflow';
-import { clearSpread, equityPosition, fundingForecast, monthlyCost, saveSpread, setCommittedEquity, setFundingRule, spreadView } from '../src/domain/cashForecast';
+import { clearSpread, equityPosition, fundingForecast, inBalanceTest, sourcesAndUses, monthlyCost, saveSpread, setCommittedEquity, setFundingRule, spreadView } from '../src/domain/cashForecast';
 import { user } from '../src/domain/core';
 import { loanPosition } from '../src/domain/draws';
 import { interestFor, interestPreview, postInterest } from '../src/domain/interest';
@@ -13,6 +13,8 @@ import { trialBalance } from '../src/domain/ledger';
 import { controlChecks } from '../src/domain/metrics';
 import { usd } from '../src/domain/money';
 import { addChangeOrder, budgetReport, decideChangeOrder, overrideForecast } from '../src/domain/projects';
+import { accountBalance } from '../src/domain/ledger';
+import { raisePotential } from '../src/domain/commitments';
 import { retainagePosition } from '../src/domain/retainage';
 import { seedState } from '../src/domain/seed';
 import type { State } from '../src/domain/types';
@@ -156,6 +158,73 @@ describe('interest reserve', () => {
     loan().rateBps = 1650;                                                                                 // at twice the rate it does not
     const g = fundingForecast(s, pid(), NOW);
     expect(g.reserve.surplus).toBeLessThan(0); expect(g.reserve.runsOut).toBe(g.months.find((m) => m.cumulativeInterest > g.reserve.remainingBudget)!.period); expect(g.reserve.runsOut! > NOW).toBe(true);
+  });
+});
+
+describe('loan-in-balance test', () => {
+  it('the result equals sources less uses, line by line', () => {
+    const t = inBalanceTest(s, pid(), NOW);
+    expect(t.lines.reduce((a, l) => a + l.remainingUse, 0) + t.interestBeyondBudget).toBe(t.uses.total);
+    for (const l of t.lines) expect(l.remainingUse).toBe(l.unpaid + l.costToComplete);
+    expect(t.sources.total).toBe(t.sources.loanAvailability + t.sources.equityRemaining);
+    expect(t.result).toBe(t.sources.total - t.uses.total);
+    expect(t.resultWithPotential).toBe(t.result - t.lines.reduce((a, l) => a + l.potential, 0));
+    expect(t.resultWithPending).toBe(t.resultWithPotential - t.lines.reduce((a, l) => a + l.pending, 0));
+    // the demo: in balance by $135,000; $43,000 with open potential change orders; $5,000 with pending change orders too
+    expect(t).toMatchObject({ result: usd(135000), resultWithPotential: usd(43000), resultWithPending: usd(5000), inBalance: true, inBalanceWithPotential: true, equityNeeded: 0 });
+    expect(t.uses).toMatchObject({ unpaid: usd(1493500), potential: usd(92000), pending: usd(38000) });
+    expect(t.sources.loanAvailability).toBe(loanPosition(s, 'LOAN-PAYSON').commitment - loanPosition(s, 'LOAN-PAYSON').funded);
+    expect(t.sources.equityRemaining).toBe(equityPosition(s, pid()).remaining);
+  });
+  it('unpaid cost agrees with open bills and retainage held', () => {
+    const t = inBalanceTest(s, pid(), NOW), f = fundingForecast(s, pid(), NOW);
+    const held = s.contracts.filter((c) => c.projectId === pid()).reduce((a, c) => a + retainagePosition(s, c.id).held, 0);
+    expect(t.uses.unpaid).toBe(f.totals.openingPayables + held);
+  });
+  it('a new potential change order moves only the second result, and can put the project out of balance', () => {
+    const before = inBalanceTest(s, pid(), NOW);
+    raisePotential(s, U('U-MORGAN'), { projectId: pid(), costCodeId: 'CC-05-100', description: 'Roof curb changes', amount: usd(60000), likelihood: 'medium', date: '2026-12-15' } as never);
+    const after = inBalanceTest(s, pid(), NOW);
+    expect(after.result).toBe(before.result); expect(after.resultWithPotential).toBe(before.resultWithPotential - usd(60000));
+    expect(after).toMatchObject({ inBalance: true, inBalanceWithPotential: false, equityNeededWithPotential: usd(17000) });
+  });
+  it('less committed equity puts the project out of balance by exactly that much', () => {
+    setCommittedEquity(s, U('U-RILEY'), { projectId: pid(), amount: usd(4600000) });
+    expect(inBalanceTest(s, pid(), NOW)).toMatchObject({ result: usd(-65000), inBalance: false, equityNeeded: usd(65000) });
+  });
+  it('reads only: the ledger, budget and commitments are unchanged', () => {
+    inBalanceTest(s, pid(), NOW); sourcesAndUses(s, pid(), NOW);
+    expect(JSON.stringify(s.journal)).toBe(LEDGER); expect(JSON.stringify(rep().totals)).toBe(BUDGET);
+  });
+});
+
+describe('sources and uses', () => {
+  it('ties to the ledger', () => {
+    const su = sourcesAndUses(s, pid(), NOW);
+    expect(su.ties.map((x) => x.ok)).toEqual([true, true, true, true, true]);
+    // independently: uses to date are the land and construction-in-progress balances of this single-project entity
+    const gl = (n: string) => accountBalance(s, s.accounts.find((a) => a.entityId === 'E-PAYSON' && a.number === n)!.id);
+    expect(su.totals.uses.toDate).toBe(gl('1500') + gl('1510'));
+    expect(su.sources[0].toDate).toBe(Math.abs(gl('2500')));
+    expect(su.sources[0].toDate).toBe(loanPosition(s, 'LOAN-PAYSON').funded);
+  });
+  it('columns add across and down, and total sources equal total uses', () => {
+    const su = sourcesAndUses(s, pid(), NOW), t = inBalanceTest(s, pid(), NOW);
+    for (const r of [...su.uses, ...su.sources]) expect(r.toDate + r.remaining).toBe(r.total);
+    expect(su.totals.sources.toDate).toBe(su.totals.uses.toDate); expect(su.totals.sources.total).toBe(su.totals.uses.total);
+    expect(su.totals.uses.total).toBe(rep().totals.forecastAtCompletion);
+    expect(su.fundingGap).toBe(0); expect(su.unusedCommitment).toBe(t.result);          // what the loan does not need is the in-balance margin
+  });
+  it('shows a funding gap, not a forced balance, when sources fall short', () => {
+    setCommittedEquity(s, U('U-RILEY'), { projectId: pid(), amount: usd(4600000) });
+    const su = sourcesAndUses(s, pid(), NOW);
+    expect(su.fundingGap).toBe(usd(65000)); expect(su.unusedCommitment).toBe(0);
+    expect(su.totals.sources.total).toBe(su.totals.uses.total); expect(su.ties.every((x) => x.ok)).toBe(true);
+  });
+  it('still ties after interest is posted to the loan', () => {
+    postInterest(s, U('U-RILEY'), { loanId: 'LOAN-PAYSON', period: '2026-11', paidFrom: 'reserve', expectedAmount: interestPreview(s, 'LOAN-PAYSON', '2026-11').amount });
+    expect(sourcesAndUses(s, pid(), NOW).ties.every((x) => x.ok)).toBe(true);
+    expect(inBalanceTest(s, pid(), NOW).result).toBe(usd(135000));                       // interest moved from "to come" to "incurred", funded by the loan
   });
 });
 

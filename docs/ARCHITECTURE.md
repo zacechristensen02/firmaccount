@@ -153,7 +153,9 @@ as `basis`), `Loan.fundingRule` / `loanShareBps`, and `Project.committedEquity`.
 no longer equals the cost to complete; `fundingForecast` walks the months, splitting each month's payments between equity
 and loan under the rule, capping loan funding plus interest at availability, and projecting interest with `interestFor`
 from `domain/interest.ts` (the function posted interest uses). No function in this module calls `postEntry` or writes a
-budget, commitment or draw. A cleared spread is kept as an emptied `mode: 'default'` record rather than deleted, because
+budget, commitment or draw. `inBalanceTest` (remaining uses by cost code against loan availability and equity still to
+come, with and without open potential change orders) and `sourcesAndUses` (to date from the ledger, remaining, total, with
+tie-outs) are read-only functions over the same figures and save nothing. A cleared spread is kept as an emptied `mode: 'default'` record rather than deleted, because
 the database layer saves changes by comparing records and has no delete path.
 
 ## Authorization
