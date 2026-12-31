@@ -9,6 +9,7 @@ import { checkCovenant, debtTieOut, formatCovenant, levelPayment, loanCovenants,
 import { accountBalance, incomeStatement, trialBalance } from '../src/domain/ledger';
 import { approveCam, baseRentFor, billMonth, billingPreview, camEstimateFor, camStale, createLease, endLease, prepareCam, recoverablePool, rentRoll } from '../src/domain/leases';
 import { runCommand } from '../src/commands';
+import { approveOperatingBudget, approvedBudget, budgetVsActual, discardOperatingBudget, draftBudget, recoveryCheck, saveOperatingBudget, setVarianceNote } from '../src/domain/opBudget';
 import { prorate, setWaterfallTerms, waterfallAllocation, waterfallPositions, waterfallStale, waterfallTerms } from '../src/domain/waterfall';
 import { loanBalance } from '../src/domain/metrics';
 import { controlChecks } from '../src/domain/metrics';
@@ -349,6 +350,47 @@ describe('waterfall and preferred return', () => {
   });
 });
 
+describe('operating budgets', () => {
+  const G = 'E-GENEVA', twelve = (n: number) => Array<number>(12).fill(usd(n)), row = (b: ReturnType<typeof budgetVsActual>, n: string) => b.rows.find((r) => r.account.number === n)!;
+  it('compares the approved budget with the ledger for the month and the year to date', () => {
+    const b = approvedBudget(s, G, 2026)!; expect(b).toMatchObject({ version: 1, status: 'approved', preparedBy: 'U-AVERY', approvedBy: 'U-JORDAN' }); expect(draftBudget(s, G, 2027)).toMatchObject({ status: 'draft', version: 1 });
+    const v = budgetVsActual(s, G, 2026, 12);
+    expect(v.revenue).toMatchObject({ ytdBudget: usd(1379400), ytdActual: usd(1379400), ytdVariance: 0, monthActual: usd(229900) });
+    expect(v.opex).toMatchObject({ ytdBudget: usd(225300), ytdActual: usd(233700), ytdVariance: -usd(8400) }); expect(v.noi).toMatchObject({ ytdBudget: usd(1154100), ytdActual: usd(1145700), ytdVariance: -usd(8400), annualBudget: usd(1154100), outlook: usd(1145700) });
+    expect(v.noi.ytdActual).toBe(incomeStatement(s, [G], '2026-01-01', '2026-12-31').noi); expect(v.net.ytdActual).toBe(incomeStatement(s, [G], '2026-01-01', '2026-12-31').netIncome);
+    expect(row(v, '6100')).toMatchObject({ monthBudget: usd(3000), monthActual: usd(4200), monthVariance: -usd(1200), ytdVariance: -usd(7200), flagged: true });
+    expect(row(v, '6000')).toMatchObject({ ytdVariance: -usd(1800), flagged: false });                 // over, but under 5%
+    expect(row(v, '6300')).toMatchObject({ monthVariance: usd(600), ytdVariance: usd(600), flagged: false }); expect(v).toMatchObject({ flagged: 1, explained: 0 });
+    const sep = budgetVsActual(s, G, 2026, 9); expect(row(sep, '6100')).toMatchObject({ ytdBudget: usd(9000), ytdActual: usd(12600), annualBudget: usd(18000), outlook: usd(21600), flagged: true });
+    const none = budgetVsActual(s, 'E-FREEDOM', 2026, 12); expect(none.budget).toBeUndefined(); expect(none.noi.ytdActual).toBe(incomeStatement(s, ['E-FREEDOM'], '2026-01-01', '2026-12-31').noi); expect(none.flagged).toBe(0);
+    expect(JSON.stringify(s.journal)).toBe(JSON.stringify(base.journal));
+  });
+  it('is prepared as a draft, approved by someone else, and replaces the approved budget without changing it', () => {
+    const a = U('U-AVERY'), r = U('U-RILEY'), j = U('U-JORDAN'), line = (n: string, amt = 100) => ({ accountNumber: n, months: twelve(amt) });
+    expect(code(() => saveOperatingBudget(s, j, { entityId: G, year: 2027, lines: [line('6000')] }))).toBe('forbidden_role'); expect(code(() => saveOperatingBudget(s, U('U-TAYLOR'), { entityId: 'E-PAYSON', year: 2027, lines: [line('6000')] }))).toBe('forbidden_entity');
+    expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [line('9999')] }))).toBe('unknown_account'); expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [line('1000')] }))).toBe('not_operating');
+    expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [line('6000'), line('6000')] }))).toBe('duplicate_line'); expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [{ accountNumber: '6000', months: twelve(1).slice(1) }] }))).toBe('bad_months');
+    expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [{ accountNumber: '6000', months: [-1, ...twelve(1).slice(1)] }] }))).toBe('bad_months'); expect(code(() => saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [line('6000', 0)] }))).toBe('no_lines');
+    const d = draftBudget(s, G, 2027)!, again = saveOperatingBudget(s, a, { entityId: G, year: 2027, lines: [line('6000', 500), line('4000', 1000)] }); expect(again.id).toBe(d.id); expect(again.lines.map((l) => l.accountNumber)).toEqual(['4000', '6000']); expect(s.operatingBudgets.filter((b) => b.year === 2027).length).toBe(1);
+    expect(code(() => approveOperatingBudget(s, a, { budgetId: d.id }))).toBe('forbidden_role'); approveOperatingBudget(s, r, { budgetId: d.id }); expect(code(() => approveOperatingBudget(s, j, { budgetId: d.id }))).toBe('not_draft'); expect(code(() => discardOperatingBudget(s, a, { budgetId: d.id }))).toBe('not_draft');
+    const v1 = approvedBudget(s, G, 2026)!, frozen = JSON.stringify(v1.lines), v2 = saveOperatingBudget(s, r, { entityId: G, year: 2026, lines: [...v1.lines.filter((l) => l.accountNumber !== '6100'), { accountNumber: '6100', months: [0, 0, 0, 0, 0, 0, ...Array<number>(6).fill(usd(4200))] }] });
+    expect(v2).toMatchObject({ version: 2, status: 'draft' }); expect(budgetVsActual(s, G, 2026, 12).flagged).toBe(1);                                   // a draft is not used
+    expect(code(() => approveOperatingBudget(s, r, { budgetId: v2.id }))).toBe('self_approval'); approveOperatingBudget(s, j, { budgetId: v2.id });
+    expect(v1.status).toBe('superseded'); expect(JSON.stringify(v1.lines)).toBe(frozen); expect(approvedBudget(s, G, 2026)!.id).toBe(v2.id); expect(budgetVsActual(s, G, 2026, 12)).toMatchObject({ flagged: 0 });
+    const junk = saveOperatingBudget(s, a, { entityId: G, year: 2026, lines: [line('6000')] }); discardOperatingBudget(s, a, { budgetId: junk.id }); expect(junk).toMatchObject({ status: 'discarded', version: 3 }); expect(approvedBudget(s, G, 2026)!.id).toBe(v2.id); zero();
+  });
+  it('keeps a note on a variance and checks budgeted recoveries against the estimates in the leases', () => {
+    const a = U('U-AVERY'); expect(code(() => setVarianceNote(s, a, { entityId: G, period: '2026-12', accountNumber: '6100', note: ' ' }))).toBe('note_required'); expect(code(() => setVarianceNote(s, a, { entityId: G, period: '2026-13', accountNumber: '6100', note: 'x' }))).toBe('bad_period');
+    expect(code(() => setVarianceNote(s, U('U-JORDAN'), { entityId: G, period: '2026-12', accountNumber: '6100', note: 'x' }))).toBe('forbidden_role');
+    setVarianceNote(s, a, { entityId: G, period: '2026-12', accountNumber: '6100', note: 'Dock door repairs after the October storm' }); expect(budgetVsActual(s, G, 2026, 12)).toMatchObject({ flagged: 1, explained: 1 }); expect(budgetVsActual(s, G, 2026, 11).explained).toBe(0);
+    setVarianceNote(s, a, { entityId: G, period: '2026-12', accountNumber: '6100', note: '' }); expect(budgetVsActual(s, G, 2026, 12).explained).toBe(0); expect(s.varianceNotes.length).toBe(1);
+    const c = recoveryCheck(s, G, 2027); expect(c.budget!.status).toBe('draft'); expect(c).toMatchObject({ accounts: ['6000', '6100', '6200', '6300'], annual: usd(489600), monthly: usd(40800), estimates: usd(38400), implied: usd(40800), shortfall: usd(2400) });
+    expect(c.rows.map((x) => [x.tenant.split(' ')[0], x.implied, x.shortfall])).toEqual([['Northwind', usd(21171.12), usd(2671.12)], ['Cobalt', usd(13088.64), usd(888.64)], ['Alpine', usd(6540.24), -usd(1159.76)]]);
+    expect(recoveryCheck(s, G, 2026)).toMatchObject({ annual: usd(225300), months: 6, monthly: usd(37550), shortfall: -usd(850) }); expect(recoveryCheck(s, 'E-FREEDOM', 2027)).toMatchObject({ annual: 0, shortfall: -usd(11000) }); expect(JSON.stringify(s.leases)).toBe(JSON.stringify(base.leases));
+    expect(code(() => runCommand(s, a, 'opBudget.save', { entityId: G, year: 2027, lines: [], extra: 1 }))).toBe('bad_input');
+  });
+});
+
 describe('investor equity through the server and database', () => {
   const sqlFile = (n: string) => readFileSync(new URL(`../db/migrations/${n}`, import.meta.url), 'utf8');
   const AUTH = { avery: '00000000-0000-4000-8000-0000000000d1', riley: '00000000-0000-4000-8000-0000000000d2', jordan: '00000000-0000-4000-8000-0000000000d3' };
@@ -360,7 +402,7 @@ describe('investor equity through the server and database', () => {
     await pg.exec(sqlFile('0001_core_ledger.sql')); await pg.exec(sqlFile('0002_subledgers.sql'));
     await pg.exec(`create schema auth; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       create role anon nologin; create role authenticated nologin; grant usage on schema public, auth to anon, authenticated; grant all on all tables in schema public to anon, authenticated;`);
-    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql']) await pg.exec(sqlFile(f));
+    for (const f of ['0003_row_level_security.sql', '0004_snapshot.sql', '0005_phase2_draws_retainage_waivers.sql', '0006_forecast_overrides.sql', '0007_phase3_interest_fixed_assets.sql', '0008_phase3_close_recurring.sql', '0009_ap_corrections_compliance.sql', '0010_commitment_control.sql', '0011_buyout_sov_override.sql', '0012_cash_forecast.sql', '0013_month_end_accruals.sql', '0014_gap_closure.sql', '0015_allocations_stored.sql', '0016_phase4_investor_equity.sql', '0017_phase4_debt.sql', '0018_phase4_leases_cam.sql', '0019_phase4_waterfall.sql', '0020_phase4_operating_budgets.sql']) await pg.exec(sqlFile(f));
     ORG = await loadDemoOrganization(db);
     await linkAuthUser(db, ORG, 'U-AVERY', AUTH.avery); await linkAuthUser(db, ORG, 'U-RILEY', AUTH.riley); await linkAuthUser(db, ORG, 'U-JORDAN', AUTH.jordan);
   }, 300000);
@@ -438,5 +480,22 @@ describe('investor equity through the server and database', () => {
     expect((await run('riley', 'distribution.pay', { distributionId: d.id, date: '2026-12-31', bankAccountId: 'BANK-DEP' })).ok).toBe(true);
     st = await readState(db, ORG); expect(waterfallPositions(st, DEP, '2026-12-31')).toMatchObject({ prefUnpaid: 0, unreturned: usd(5635000) - d.tierCapital! });
     for (const t of equityTieOut(st, st.entities.map((e) => e.id))) expect(t.difference, t.label).toBe(0);
+  });
+  it('an operating budget is saved, approved and guarded by the database', async () => {
+    let st = await readState(db, ORG); expect(approvedBudget(st, 'E-GENEVA', 2026)!.lines.find((l) => l.accountNumber === '6100')!.months).toEqual([0, 0, 0, 0, 0, 0, ...Array<number>(6).fill(usd(3000))]); expect(draftBudget(st, 'E-GENEVA', 2027)!.lines.length).toBe(8);
+    const lines = [{ accountNumber: '4000', months: Array<number>(12).fill(usd(61500)) }, { accountNumber: '6000', months: Array<number>(12).fill(usd(10100)) }];
+    expect((await run('jordan', 'opBudget.save', { entityId: 'E-FREEDOM', year: 2027, lines })).ok).toBe(false);
+    expect((await run('avery', 'opBudget.save', { entityId: 'E-FREEDOM', year: 2027, lines: [{ accountNumber: '1000', months: lines[0].months }] })).ok).toBe(false);
+    expect((await run('avery', 'opBudget.save', { entityId: 'E-FREEDOM', year: 2027, lines })).ok).toBe(true);
+    expect((await run('avery', 'opBudget.save', { entityId: 'E-FREEDOM', year: 2027, lines: [...lines, { accountNumber: '6200', months: Array<number>(12).fill(usd(6830)) }], note: 'With taxes' })).ok).toBe(true);
+    st = await readState(db, ORG); const b = draftBudget(st, 'E-FREEDOM', 2027)!; expect(b.lines.map((l) => l.accountNumber)).toEqual(['4000', '6000', '6200']); expect(b.note).toBe('With taxes'); expect(st.operatingBudgets.filter((x) => x.entityId === 'E-FREEDOM').length).toBe(1);
+    expect((await run('avery', 'opBudget.approve', { budgetId: b.id })).ok).toBe(false); expect((await run('riley', 'opBudget.approve', { budgetId: b.id })).ok).toBe(true);
+    await expect(pg.query(`update operating_budget_lines set months = '[1,1,1,1,1,1,1,1,1,1,1,1]' where org_id = $1 and budget_id = $2`, [ORG, b.id])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`update operating_budgets set status = 'draft', approved_by = null, approved_at = null where org_id = $1 and id = $2`, [ORG, b.id])).rejects.toThrow(/cannot be changed/);
+    await expect(pg.query(`delete from operating_budgets where org_id = $1 and id = $2`, [ORG, b.id])).rejects.toThrow(/cannot be deleted/);
+    await expect(pg.query(`update operating_budgets set approved_by = prepared_by where org_id = $1 and id = $2`, [ORG, b.id])).rejects.toThrow();
+    expect((await run('avery', 'opBudget.note', { entityId: 'E-GENEVA', period: '2026-12', accountNumber: '6100', note: 'Dock door repairs' })).ok).toBe(true);
+    st = await readState(db, ORG); expect(approvedBudget(st, 'E-FREEDOM', 2027)).toMatchObject({ approvedBy: 'U-RILEY', version: 1 }); expect(budgetVsActual(st, 'E-GENEVA', 2026, 12)).toMatchObject({ flagged: 1, explained: 1 });
+    await expect(pg.query(`delete from variance_notes where org_id = $1`, [ORG])).rejects.toThrow(/cannot be deleted/);
   });
 });

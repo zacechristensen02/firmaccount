@@ -295,6 +295,14 @@ export interface CapitalCall {
 export interface CapitalReceipt { id: ID; callId: ID; investorId: ID; entityId: ID; date: ISODate; amount: Cents; bankAccountId: ID; reference: string; jeId: ID; recordedBy: ID; simulated: true }
 /** `pref` to `byOwnership` are set only on a waterfall distribution and add up to `amount`. */
 export interface DistributionLine { investorId: ID; amount: Cents; /** preferred return */ pref?: Cents; /** return of capital */ capital?: Cents; /** sponsor's share of the catch-up tier */ catchUp?: Cents; /** sponsor's promote on the remainder */ promote?: Cents; /** shared by ownership, in the catch-up tier and the remainder */ byOwnership?: Cents }
+export interface OperatingBudgetLine { accountNumber: string; /** twelve amounts, January to December */ months: Cents[] }
+/** A yearly operating budget for an entity, by revenue and expense account and month. A plan: it posts nothing. */
+export interface OperatingBudget {
+  id: ID; entityId: ID; year: number; version: number; status: 'draft' | 'approved' | 'superseded' | 'discarded'; lines: OperatingBudgetLine[]; note?: string;
+  preparedBy: ID; preparedAt: string; approvedBy?: ID; approvedAt?: string;
+}
+/** A person's explanation of a budget variance on one account for one month. An empty note means it was cleared. */
+export interface VarianceNote { id: ID; entityId: ID; period: string; accountNumber: string; note: string; notedBy: ID; notedAt: string }
 /** How an entity's distributions are divided: preferred return, return of capital, an optional catch-up, then a split with a promote. Entered by a person from the operating agreement; one set per entity. */
 export interface WaterfallTerms {
   id: ID; entityId: ID; active: boolean; /** simple annual rate on unreturned capital, actual days over 365, not compounded */ prefRateBps: number; /** capital already contributed earns from this date */ startDate: ISODate;
@@ -335,7 +343,7 @@ export interface State {
   potentialChanges: PotentialChange[]; budgetTransfers: BudgetTransfer[]; costSpreads: CostSpread[]; accrualWorksheets: AccrualWorksheet[]; poReceipts: PoReceipt[]; billAllocations: BillAllocation[]; storedEntries: StoredEntry[];
   leases: Lease[]; leaseBillings: LeaseBilling[]; camReconciliations: CamReconciliation[];
   loanPayments: LoanPayment[]; covenants: Covenant[]; covenantTests: CovenantTest[];
-  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[];
+  investors: Investor[]; equityCommitments: EquityCommitment[]; capitalCalls: CapitalCall[]; capitalReceipts: CapitalReceipt[]; distributions: Distribution[]; waterfallTerms: WaterfallTerms[]; operatingBudgets: OperatingBudget[]; varianceNotes: VarianceNote[];
   approvalTiers: ApprovalTier[];
   audit: AuditEvent[]; aiLog: AiLogEntry[];
 }

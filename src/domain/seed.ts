@@ -13,6 +13,7 @@ import { recordStored } from './allocations';
 import { setCovenant, setLoanTerms } from './debt';
 import { createLease, prepareCam } from './leases';
 import { setWaterfallTerms } from './waterfall';
+import { approveOperatingBudget, saveOperatingBudget } from './opBudget';
 import { createCapitalCall, createInvestor, issueCapitalCall, proposeDistribution, setCommitment } from './equity';
 import { accountId, addDays, instantiateCoa, user } from './core';
 import { closePeriod, postEntry, type LineInput } from './ledger';
@@ -376,6 +377,13 @@ export function seedState(): State {
     L('Northwind', 'A', 110000, '2031-05-31', 92000, 18500, 300, 92000); L('Cobalt', 'B', 68000, '2029-02-28', 61000, 12200, 300, 61000); L('Alpine', 'C', 34000, '2027-08-31', 38500, 7700, 250, 38500, 1603);
     L('Lakeshore', '200', 21000, '2028-11-30', 34000, 6100, 300, 34000); L('Brightpath', '110', 16500, '2030-03-31', 27500, 4900, 300, 27500);
     prepareCam(s, avery, { propertyId: 'PROP-GENEVA', fromDate: '2026-07-01', toDate: '2026-12-31' }); }
+  // Operating budgets for Geneva (fictional plans; nothing posts). 2026 covers July to December, when these books begin, and is
+  // approved; 2027 is a draft whose recoverable expenses run ahead of the estimates in the leases.
+  { const half = (n: number) => [0, 0, 0, 0, 0, 0, ...Array<number>(6).fill(usd(n))], full = (n: number) => Array<number>(12).fill(usd(n));
+    const b26 = saveOperatingBudget(s, avery, { entityId: 'E-GENEVA', year: 2026, note: 'July to December; the books begin 1 July', lines: [['4000', 191500], ['4100', 38400], ['6000', 9500], ['6100', 3000], ['6200', 17650], ['6300', 7400], ['7000', 92625], ['7100', 71200]].map(([a, n]) => ({ accountNumber: String(a), months: half(Number(n)) })) });
+    approveOperatingBudget(s, U('U-JORDAN'), { budgetId: b26.id });
+    saveOperatingBudget(s, avery, { entityId: 'E-GENEVA', year: 2027, note: 'First draft', lines: [{ accountNumber: '4000', months: [...Array<number>(6).fill(usd(191500)), ...Array<number>(6).fill(usd(196000))] },
+      ...[['4100', 38400], ['6000', 10200], ['6100', 4500], ['6200', 18400], ['6300', 7700], ['7000', 92000], ['7100', 71200]].map(([a, n]) => ({ accountNumber: String(a), months: full(Number(n)) }))] }); }
 
   // Phase 4: repayment terms and covenants on the two permanent loans. The payments keep the amounts already on file, the
   // first payment tracked here is January's, and no covenant test has been saved, so nothing is posted.

@@ -23,10 +23,10 @@ Status as of the Phase 1 build. The same statuses appear in the app under Admini
 | 14 | Updated development budget report | Done, with Copy CSV | Development Budgets |
 | 15 | Ask the AI assistant about it | Done (rules engine) | AI Assistant |
 
-Automated tests (`npm test`, 289 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
+Automated tests (`npm test`, 293 passing): balanced entries · entity isolation · duplicate invoice prevention · payment
 application · intercompany · budget calculations · commitment calculations · bank reconciliation · approval permissions ·
 financial-statement reconciliation · plus atomicity, idempotency, audit-chain tamper detection, AI guardrails, 24 server
-and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 32 Phase 4 tests (below).
+and database tests, 35 Phase 2 tests, 36 Phase 3 tests, 24 AP corrections tests, 22 commitment control tests, 22 cash forecast tests, 19 month-end accrual tests, 25 gap-closure tests and 36 Phase 4 tests (below).
 
 ## Server build (branch `server-build`)
 
@@ -529,7 +529,7 @@ Limits, as built:
 
 ## Phase 4, part A — investor equity (branch `phase-4`)
 
-Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM) and D (waterfalls) follow below. Not started: operating budgets, portfolio forecasting, saved reports.
+Phase 4 is being built in parts. Part A (investor equity) steps 1–3 are built; parts B (debt), C (leases and CAM), D (waterfalls) and E (operating budgets) follow below. Not started: portfolio forecasting, saved reports.
 Capital accounts follow general practice and **have not been reviewed by a CPA or securities counsel**.
 
 | Step | Status | Where |
@@ -704,13 +704,54 @@ Limits, as built:
   Capital (3000).
 - Entities owned by other entities in the books (the property entities) are still not covered.
 
+## Phase 4, part E — operating budgets (branch `phase-4`)
+
+Steps 1–3 are built. A budget is a plan a person enters; nothing in this part posts to the ledger. It follows common
+practice and **has not been reviewed by a CPA**.
+
+| Step | Status | Where |
+|---|---|---|
+| 1. Yearly operating budget by account and month | **Done** | Properties → Operating Budgets → Budget |
+| 2. Budget vs actual from the ledger | **Done** | Properties → Operating Budgets → Budget vs actual |
+| 3. Variance notes, and recoveries against lease estimates | **Done** | same page |
+
+- **Budget.** For an entity and year: twelve monthly amounts for each revenue and expense account. Accounting, a controller
+  or a project manager saves a draft (one per year at a time); a controller or executive who did not prepare it approves it.
+  An approved budget is never edited: a new draft replaces it once approved and the earlier version is kept as superseded.
+  A button fills the grid with the average month of the current year's actuals as a starting point.
+- **Budget vs actual.** For a month and the year to date: budget, actual from the ledger and variance by account, with
+  revenue, operating expenses, net operating income and net income, the annual budget, and an outlook (actual to date plus
+  the budget for the months left). Only the approved budget is used. Net operating income and net income equal the income
+  statement for the same dates.
+- **Variance notes.** An account is marked over budget when it is unfavorable for the year to date by at least $1,000 and
+  5% of its budget. A person can save a note against the account and month; the page counts how many are explained.
+  Nothing is marked for a month after the as-of date.
+- **Recoveries against lease estimates.** Budgeted recoverable expenses per budgeted month, each NNN tenant's share, and
+  the monthly estimate in its lease, with the difference. A comparison only; it does not change a lease.
+- Four new commands (125 in total), in demo mode and database mode; migration 0020 (3 tables, 78 in total). The database
+  keeps one draft and one approved budget per entity and year, twelve whole-cent amounts per line on revenue and expense
+  accounts only, an approved budget fixed apart from becoming superseded, and the preparer from approving.
+- Tests (4): budget vs actual against the income statement; drafts, approval, supersession and the rules; notes and the
+  recovery check; and the server and database path. All existing tie-outs are still zero.
+- Demo figures moved: none. Geneva has an approved 2026 budget for July to December (net operating income $8,400 under
+  budget for the year to date, with Repairs & Maintenance $7,200 over) and a draft 2027 budget whose recoverable expenses
+  are $2,400 a month more than the estimates in its leases.
+
+Limits, as built:
+- One budget per entity and year by general ledger account. No budgets by property within an entity, by suite or per square
+  foot, no reforecast versions kept side by side, no seasonality or growth-rate tools, and no import from a spreadsheet.
+- The outlook is arithmetic, not a forecast. Actuals are whatever has been posted, so a month before depreciation or
+  accruals are run looks favorable.
+- Variance notes are not required by the month-end close checklist.
+- The recovery check uses the default recoverable accounts and each lease's fixed share, like the CAM reconciliation.
+
 ## Planned (not started)
 
 Import remainder: vendors, customers, open bills and invoices, contracts, fixed assets and bank history; mapping from
 another accounting system's export.
 Other gaps: lender-specific draw templates, non-calendar fiscal years, noncontrolling interests, retainage and
 operating-property accruals, per-line lender budgets, charted forecast curves.
-Phase 4 remainder: operating expense budgets, waterfalls beyond a single preferred return and promote,
+Phase 4 remainder: waterfalls beyond a single preferred return and promote,
 capital calls between entities, portfolio cash-flow forecasting, portfolio analytics, custom saved reports.
 Platform (deferred or not possible here): running on Supabase with real sign-in, document storage and OCR, email intake,
 a live language model, all third-party integrations (bank feeds, payments), PDF and Excel files, customizable dashboards,

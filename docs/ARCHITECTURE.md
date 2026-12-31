@@ -195,6 +195,13 @@ leftover cents to the largest fractions). `proposeDistribution` in `equity.ts` c
 the tier amounts on the distribution and its lines; `waterfallStale` re-runs it at approval and payment. The module does
 not import `equity.ts`, so the dependency runs one way.
 
+## Operating budgets (`domain/opBudget.ts`)
+
+An `OperatingBudget` holds twelve monthly amounts per account for an entity and year, with a draft → approved → superseded
+life. `budgetVsActual` is a read: two calls to `incomeStatement` (the month, and the year to date) joined to the approved
+budget's lines, so its totals equal the income statement by construction. `recoveryCheck` joins the budget's recoverable
+accounts to the NNN leases. Months are stored as a JSON array of twelve integers on each line.
+
 ## Gap closure
 
 `budgetReport(s, projectId, { asOf })` cuts every dated record off at a date; `accrued` and `accruedOnContracts` on each row
@@ -267,7 +274,7 @@ browser ── SELECT via Supabase client ──▶ Postgres with row-level secu
 
 ## Database schema (db/migrations)
 
-75 tables in nineteen files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
+78 tables in twenty files. Primary keys are `(org_id, id)`; every foreign key carries `org_id`, so cross-tenant
 references are impossible. Entity-scoped tables carry `entity_id` in composite foreign keys, so a journal line cannot use
 another entity's account and a bill cannot be paid from another entity's bank account. Row ids are the engine's text ids.
 Money is `BIGINT` cents. Column names are the snake_case of the fields in `src/domain/types.ts`.
